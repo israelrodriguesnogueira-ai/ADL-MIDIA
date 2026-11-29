@@ -14,6 +14,7 @@ export function limiteCompartilhado(erro) {
 export async function executarMotor(ia, tarefa, entrada, aceitar, { prazoMs, prazoPorModeloMs } = {}) {
   const fim = prazoMs == null ? Infinity : Date.now() + prazoMs;
   let ultimoErro;
+  let erroDePrazo;
   for (const modelo of MOTORES[tarefa]) {
     const restante = Math.min(fim - Date.now(), prazoPorModeloMs ?? Infinity);
     if (restante <= 0) throw new DOMException("Prazo total da inferência atingido.", "TimeoutError");
@@ -32,10 +33,11 @@ export async function executarMotor(ia, tarefa, entrada, aceitar, { prazoMs, pra
       ultimoErro = new Error("O motor devolveu um resultado inválido.");
     } catch (erro) {
       if (limiteCompartilhado(erro)) throw erro;
+      if (erro?.name === "TimeoutError") erroDePrazo = erro;
       ultimoErro = erro;
     } finally {
       if (cancelar) prazo.removeEventListener("abort", cancelar);
     }
   }
-  throw ultimoErro;
+  throw erroDePrazo ?? ultimoErro;
 }
