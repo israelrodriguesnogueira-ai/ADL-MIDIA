@@ -24,7 +24,7 @@ test("disparo autenticado usa somente token de servidor e confirma aceite",async
  let chamadas=0;
  globalThis.fetch=async(url,options)=>{
   chamadas++;
-  assert.match(String(url),/github.com\\/repos\\/israelrodriguesnogueira-ai/);
+  assert.match(String(url),/^https:\/\/api\.github\.com\/repos\/israelrodriguesnogueira-ai\//);
   assert.equal(options.headers.authorization,"Bearer segredo-de-teste");
   assert.equal(JSON.parse(options.body).inputs.produto,"Vestido preto");
   return new Response(null,{status:204});

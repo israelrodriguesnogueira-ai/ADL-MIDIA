@@ -64,7 +64,11 @@ test('metadados invalidos de diagnostico sao rejeitados', () => {
 test('estado experimental nao deve declarar operadores externos conectados', () => {
   const r = executarLocal({ acao: 'estado_operadores' });
   assert.equal(r.escopo, 'executor_local_experimental');
-  assert.ok(r.operadores.filter(o => o.nome !== 'desenvolvimento').every(o => o.estado === 'nao_conectado'));
+  assert.deepEqual(r.operadores.find(o => o.nome === 'midia'), {
+    nome: 'midia', estado: 'parcial', capacidades: ['criar_roteiro_video']
+  });
+  assert.ok(r.operadores.filter(o => !['desenvolvimento', 'midia'].includes(o.nome))
+    .every(o => o.estado === 'nao_conectado' && o.capacidades.length === 0));
 });
 
 test('health nao equivale a autenticacao nem prova IA ativa', async () => {

@@ -24,7 +24,7 @@ export function executarLocal(pedido) {
     if (!textoValido(pedido.produto,120) || !Number.isInteger(pedido.duracaoSegundos) ||
         pedido.duracaoSegundos < 5 || pedido.duracaoSegundos > 60)
       return {status:"erro",erro:"Produto ou duracao invalidos"};
-    const produto=pedido.produto.trim().replace(/[\\r\\n]/g," ");
+    const produto=pedido.produto.trim().replace(/[\r\n]+/g," ");
     const duracao=pedido.duracaoSegundos;
     const roteiro={tipo:"roteiro_video",produto,duracaoSegundos:duracao,formato:"vertical 9:16",
       cenas:[{inicio:0,fim:Math.floor(duracao/3),acao:"Mostrar frente do produto"},
