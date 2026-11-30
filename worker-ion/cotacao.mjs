@@ -10,13 +10,36 @@ const horaConsulta = new Intl.DateTimeFormat("pt-BR", {
 const formatarTaxa = new Intl.NumberFormat("pt-BR", {
   style: "currency", currency: "BRL", minimumFractionDigits: 4, maximumFractionDigits: 4,
 });
+const formatarValor = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+const formatarDolares = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "USD" });
 
-export function pedidoDeCotacaoDolar(pedido) {
-  const texto = pedido.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-  if (/\b(?:euro|eur|iene|jpy|libra|gbp|cad|aud|peso|historico|historica|previsao|projecao|simulacao|carteira|investir|converter|futuro|turismo|paralelo|ontem|anteontem|semana passada|mes passado)\b/.test(texto)
+function normalizarPedido(pedido) {
+  return pedido.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+export function valorEmReaisParaDolar(pedido) {
+  const conversao = /\b(?:converta|converter|quanto)\s+(?:de\s+)?r\$\s*(\d{1,3}(?:\.\d{3})+|\d+)(,\d{1,2})?\s+(?:(?:comprariam|compram|dariam|dao|equivalem|valem|seriam)\s+)?(?:em|para)\s+(?:usd\b(?!\s*\/)|dolar(?:es)?\b)/g;
+  const valores = [...normalizarPedido(pedido).matchAll(conversao)];
+  if (valores.length !== 1) return null;
+  const [, inteiro, decimal = ""] = valores[0];
+  const valor = Number(inteiro.replaceAll(".", "") + decimal.replace(",", "."));
+  return valor > 0 && Number.isSafeInteger(Math.round(valor * 100)) ? valor : null;
+}
+
+export function pedidoDeCotacaoDolar(pedido, reais = valorEmReaisParaDolar(pedido)) {
+  const texto = normalizarPedido(pedido);
+  if (/\b(?:euro|eur|iene|jpy|libra|gbp|cad|aud|peso|historico|historica|previsao|projecao|carteira|investir|futuro|turismo|paralelo|ontem|anteontem|semana passada|mes passado)\b/.test(texto)
     || /\b\d{1,2}\/\d{1,2}\b|\b20\d{2}-\d{2}-\d{2}\b/.test(texto)) return false;
+  if (reais !== null) return true;
+  if (/\b(?:simulacao|converter|converta)\b/.test(texto)) return false;
   return /\b(?:dolar(?:es)?|usd)\b/.test(texto)
     && /\b(?:cotacao|cambio|taxa|valor|quanto (?:vale|esta|custa)|ptax)\b|\busd\s*\/\s*brl\b/.test(texto);
+}
+
+function resumoConversao(reais, taxa) {
+  if (reais === null) return "";
+  return "\nSimulação sem tarifas: " + formatarValor.format(reais) + " equivalem a aproximadamente "
+    + formatarDolares.format(reais / taxa) + " pela taxa de referência informada.";
 }
 
 async function obterJsonCotacao(url, fonte, fetchImpl) {
@@ -37,7 +60,7 @@ async function obterJsonCotacao(url, fonte, fetchImpl) {
   return null;
 }
 
-export async function consultarCotacaoDolar(fetchImpl = (url, opcoes) => fetch(url, opcoes), agora = new Date()) {
+export async function consultarCotacaoDolar(fetchImpl = (url, opcoes) => fetch(url, opcoes), agora = new Date(), reais = null) {
   const consulta = () => "Consulta feita em " + horaConsulta.format(new Date()) + " (Brasília).";
   const diasAtras = new Date(agora.getTime() - 7 * 86400000);
   const url = new URL(URL_PTAX);
@@ -58,7 +81,8 @@ export async function consultarCotacaoDolar(fetchImpl = (url, opcoes) => fetch(u
         + " por US$ 1.\nBoletim de " + dia.split("-").reverse().join("/") + " às " + hora.slice(0, 8)
         + " (Brasília). " + consulta()
         + "\nFonte: Banco Central do Brasil — " + url.href
-        + "\nTaxa oficial de referência diária, sem cotação intradiária em tempo real.";
+        + "\nTaxa oficial de referência diária, sem cotação intradiária em tempo real."
+        + resumoConversao(reais, ultimo.cotacaoVenda);
     }
   } catch {
     // O provedor de referência diário mantém a consulta disponível quando a PTAX falha.
@@ -70,7 +94,8 @@ export async function consultarCotacaoDolar(fetchImpl = (url, opcoes) => fetch(u
       return "USD/BRL · Última taxa de referência diária: " + formatarTaxa.format(taxa)
         + " por US$ 1.\nData de referência: " + dados.date.split("-").reverse().join("/")
         + ". " + consulta() + "\nFonte: Frankfurter — " + URL_FRANKFURTER
-        + "\nA fonte não publica o horário da taxa nem fornece cotação em tempo real.";
+        + "\nA fonte não publica o horário da taxa nem fornece cotação em tempo real."
+        + resumoConversao(reais, taxa);
     }
   } catch {
     // O chat informa a indisponibilidade sem estimar um valor.

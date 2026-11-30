@@ -19,6 +19,7 @@ export async function executarMotor(ia, tarefa, entrada, aceitar, { prazoMs, pra
     const restante = Math.min(fim - Date.now(), prazoPorModeloMs ?? Infinity);
     if (restante <= 0) throw new DOMException("Prazo total da inferência atingido.", "TimeoutError");
     const prazo = Number.isFinite(restante) ? AbortSignal.timeout(restante) : null;
+    const inicio = Date.now();
     let cancelar;
     try {
       const dados = typeof entrada === "function" ? entrada(modelo) : entrada;
@@ -32,6 +33,11 @@ export async function executarMotor(ia, tarefa, entrada, aceitar, { prazoMs, pra
       if (resultado != null) return resultado;
       ultimoErro = new Error("O motor devolveu um resultado inválido.");
     } catch (erro) {
+      console.warn(JSON.stringify({
+        event: "ion.inference_attempt_failed", tarefa, modelo,
+        duracaoMs: Date.now() - inicio, prazoExcedido: erro?.name === "TimeoutError",
+        status: Number(erro?.status) || undefined, codigo: Number(erro?.code) || undefined,
+      }));
       if (limiteCompartilhado(erro)) throw erro;
       if (erro?.name === "TimeoutError") erroDePrazo = erro;
       ultimoErro = erro;
