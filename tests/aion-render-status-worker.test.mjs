@@ -13,7 +13,7 @@ test("status rejeita id invalido",async()=>{assert.equal((await send("123",confi
 test("status retorna somente metadados de workflow autorizado",async()=>{
  const original=globalThis.fetch;
  globalThis.fetch=async(url,options)=>{
-  assert.match(String(url),/actions\\/runs\\/123$/);
+  assert.match(String(url),/\/actions\/runs\/123$/);
   assert.equal(options.headers.authorization,"Bearer segredo-de-teste");
   return Response.json({repository:{full_name:"israelrodriguesnogueira-ai/ADL-MIDIA"},path:".github/workflows/aion-roteiro-render.yml",event:"workflow_dispatch",status:"completed",conclusion:"success"});
  };

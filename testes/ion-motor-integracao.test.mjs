@@ -19,9 +19,12 @@ test("pedido financeiro nunca recebe sugestão de vídeo",async()=>{
  assert.equal(data.status,"aguardando_executor");
  assert.doesNotMatch(JSON.stringify(data),/posso criar um vídeo/i);
 });
-test("vídeo vai ao operador mídia sem afirmar que produziu arquivo",async()=>{
+test("vídeo vai ao operador mídia e entrega apenas o roteiro local",async()=>{
  const data=await (await call("Crie um vídeo educativo")).json();
- assert.equal(data.operador,"midia");assert.equal(data.status,"aguardando_executor");
+ assert.equal(data.operador,"midia");
+ assert.equal(data.status,"concluido");
+ assert.equal(data.renderizado,false);
+ assert.equal(data.artefato.nome,"ion-roteiro-video.json");
 });
 test("endpoint de saúde não expõe segredo",async()=>{
  const r=await worker.fetch(new Request(base+"/health"),env);
