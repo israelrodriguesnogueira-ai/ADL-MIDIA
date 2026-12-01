@@ -317,6 +317,11 @@ test("pedidos do histórico produzem propostas locais de carro, vestido e trâns
   assert.equal(carro.roteiro.cenas.reduce((soma, cena) => soma + cena.segundos, 0), 15);
   assert.ok(carro.roteiro.cenas.every(cena => cena.fala));
   assert.equal(propostaVisual("Crie um vídeo 3D de outro carro"), null);
+  assert.equal(propostaVisual("Crie um vídeo 3D fotorrealista do C4 Pallas 2010 em 8K"), null);
+  assert.equal(propostaVisual("Crie um vídeo 3D horizontal do C4 Pallas 2010"), null);
+  assert.equal(propostaVisual("3D CGI automotive commercial render of a Citroën C4 Pallas 2010, photorealistic, 8K"), null);
+  assert.equal(propostaVisual("Crie um vídeo 3D estilizado do C4 Pallas 2010 sem realismo").visual, "c4-pallas-3d");
+  assert.equal(propostaVisual("Crie um roteiro de vídeo 3D do C4 Pallas 2010").roteiroApenas, true);
   assert.equal(propostaVisual("Crie um vídeo 3D do C4 Pallas 2011"), null);
   assert.equal(propostaVisual("Crie um vídeo 3D do C4 Pallas 2010 de 30 segundos"), null);
   const vestido = propostaVisual("Ok faça um vídeo do vestido preto 3D para mim de 15 segundos frente lá de costas como modelo");
