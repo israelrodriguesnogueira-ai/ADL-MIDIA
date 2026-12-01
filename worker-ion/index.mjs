@@ -353,7 +353,7 @@ function pedidoDeVideo3D(texto) {
   const pedido = normalizarPedido(texto);
   const produzir = /\b(?:crie|cria|criar|gere|gera|gerar|produza|produzir|faca|faz|fazer|renderize|renderizar|quero|preciso|gostaria|monte|anime|apresente|mostre)\b/.test(pedido);
   return /\b3d\b/.test(pedido) && /\b(?:video|animacao|render|giro)\b/.test(pedido)
-    && (produzir || /^(?:um )?(?:video|animacao|render|giro)\b/.test(pedido.trim()));
+    && (produzir || /^(?:um )?(?:video|animacao|render|giro|3d\s+cgi)\b/.test(pedido.trim()));
 }
 
 function desenharVestido3D(ctx, progresso) {
@@ -526,11 +526,31 @@ function tituloDaDuracao(ms, emAndamento) {
   return (emAndamento ? "Trabalhando · " : "Tempo de execução · ") + tempo;
 }
 
+function limiteRender3D(pedido) {
+  if (!pedidoDeVideo3D(pedido) && !pedidoDeVestido3D(pedido)) return null;
+  const texto = normalizarPedido(pedido)
+    .replace(/\b(?:sem|dispenso|nao precisa de)\s+(?:realismo|(?:4|8)k|(?:full )?hd)\b/g, "");
+  const resolucao = /\b(?:[248]\s*k|(?:full\s*)?hd|(?:720|1080|1440|2160|4320)p|[1-9]\d{3,5}\s*[x×]\s*[1-9]\d{2,5})\b/.test(texto);
+  const fidelidade = /\b(?:realis(?:ta|mo|tic)|fotorrealis\w*|photorealis\w*|fiel|fidelidade|unreal engine|ue5|geometria exata|referencias? visua(?:l|is))\b/.test(texto);
+  const formato = /\b(?:horizontal|paisagem|quadrad[oa]|16\s*:\s*9|1\s*:\s*1)\b/.test(texto);
+  if (!resolucao && !fidelidade && !formato) return null;
+  return "O renderizador disponível gera uma animação estilizada vertical de 540 × 960. "
+    + "Para atender às especificações do seu pedido, falta um renderizador compatível. "
+    + "Se quiser uma prévia estilizada, peça uma versão vertical de 15 segundos do modelo desejado.";
+}
+
+function solicitaApenasRoteiro(pedido) {
+  const texto = normalizarPedido(pedido);
+  return /\broteiro\b/.test(texto)
+    && !/\b(?:mp4|webm|renderiz\w*|com roteiro|video e (?:o )?roteiro|(?:gere|produza|exporte) (?:o |um )?video)\b/.test(texto);
+}
+
 function propostaVisual(pedido) {
   const texto = normalizarPedido(pedido);
   const video = /\b(?:video|short|animacao|roteiro)\b/.test(texto);
   const transito = /\b(?:transito|seguranca viaria)\b/.test(texto);
-  const roteiroApenas = /\broteiro\b/.test(texto) && !/\b(?:mp4|renderize|gere o video)\b/.test(texto);
+  const roteiroApenas = solicitaApenasRoteiro(pedido);
+  if (!roteiroApenas && limiteRender3D(pedido)) return null;
   const semVoz = /\bsem (?:audio|narracao|voz|som)\b/.test(texto);
   if (pedidoDeVideo3D(pedido) || pedidoDeVestido3D(pedido)) {
     const carro = /\bc4\s*pallas\b/.test(texto);
@@ -996,7 +1016,12 @@ async function responderConversa(request, env, armazenamento) {
         && mensagens.slice(0, -1).some(m => m.role === "user" && idVideoYouTube(m.content))) {
       return Response.json({ texto: "Para analisar o visual do vídeo, envie capturas. Para analisar a fala, envie a transcrição." });
     }
-    const vestido3D = pedidoDeVestido3D(pedido);
+    const roteiroApenas = solicitaApenasRoteiro(pedido);
+    const limiteVisual = !roteiroApenas && limiteRender3D(pedido);
+    if (limiteVisual) {
+      return Response.json({ status: "indisponivel", texto: limiteVisual }, { headers: { "Cache-Control": "no-store" } });
+    }
+    const vestido3D = !roteiroApenas && pedidoDeVestido3D(pedido);
     if (vestido3D === "renderizar") {
       return executarWorkflow(request, env, armazenamento, { workflow: WORKFLOW_VIDEO_3D, video3D: true });
     }
@@ -1006,8 +1031,8 @@ async function responderConversa(request, env, armazenamento) {
         texto: "O renderizador disponível produz um vídeo vertical de 15 segundos, com giro do vestido preto. Peça essa versão para iniciar a renderização.",
       }, { headers: { "Cache-Control": "no-store" } });
     }
-    if (pedidoDeVideo3D(pedido)
-        || (/\b3d\b/.test(pedidoNormalizadoParaMidia) && /\b(?:renderizar|renderiza|renderizacao|modelos|objetos)\b/.test(pedidoNormalizadoParaMidia))) {
+    if (!roteiroApenas && (pedidoDeVideo3D(pedido)
+        || (/\b3d\b/.test(pedidoNormalizadoParaMidia) && /\b(?:renderizar|renderiza|renderizacao|modelos|objetos)\b/.test(pedidoNormalizadoParaMidia)))) {
       return Response.json({
         texto: "O Aion oferece dois modelos 3D em giro de 15 segundos: vestido preto e Citroën C4 Pallas 2010 estilizado. Escolha um modelo na conversa para gerar o vídeo.",
       }, { headers: { "Cache-Control": "no-store" } });
@@ -1069,7 +1094,7 @@ async function responderConversa(request, env, armazenamento) {
           + " segundos; ajuste as notas ou o BPM para respeitar esse limite." : "")
         + (ultimaPartitura ? " A última versão é " + JSON.stringify(ultimaPartitura) + "." : "")
       : "";
-    const instrucaoConversa = "Você é o Aion, um aplicativo web privado. Responda em português brasileiro. Nunca invente uma publicação em loja, o nome do modelo que atende este pedido, uma consulta feita, nem o conteúdo de um vídeo, arquivo ou gravação. O resultado de ler uma resposta em voz alta é distinto de um arquivo de áudio gerado. Para aplicações financeiras, explique apenas cálculos e simulações verificáveis, sem apresentar projeções como execução ou recomendar plataformas com base em retornos supostos. Se perguntarem sobre o histórico, use somente o contexto disponível nesta sessão. Em pedidos de continuidade, use o projeto que o usuário indicou, preserve as decisões dele e retome a última etapa sustentada pelo histórico. Distinga etapas concluídas de propostas e use as correções mais recentes. Peça só o dado que faltar para avançar. ";
+    const instrucaoConversa = "Você é o Aion, um aplicativo web privado. Responda em português brasileiro. Nunca invente uma publicação em loja, o nome do modelo que atende este pedido, uma consulta feita, nem o conteúdo de um vídeo, arquivo ou gravação. O resultado de ler uma resposta em voz alta é distinto de um arquivo de áudio gerado. Para aplicações financeiras, explique apenas cálculos e simulações verificáveis, sem apresentar projeções como execução ou recomendar plataformas com base em retornos supostos. Se perguntarem sobre o histórico, use somente o contexto disponível nesta sessão. Em pedidos de continuidade, use o projeto que o usuário indicou, preserve as decisões dele e retome a última etapa sustentada pelo histórico. Distinga etapas concluídas de propostas e use as correções mais recentes. Peça só o dado que faltar para avançar. Preserve o objeto solicitado e as exigências de duração, formato, resolução, fidelidade, idioma e voz nas revisões. Em pedidos novos ou com várias etapas, identifique quais resultados o usuário espera, use as capacidades disponíveis e indique a etapa que depende de um recurso ausente. Trate alternativas de menor fidelidade como opções para aprovação. Diferencie roteiro, proposta, execução iniciada e arquivo final verificado. ";
     const orientacaoGeral = "Comece pelo resultado solicitado. Em perguntas simples, responda em poucas frases. Quando pedirem detalhes ou um artefato, entregue o conteúdo necessário. Gere código somente se ele pedir explicitamente código, programação ou um arquivo-fonte. Se o usuário pedir um arquivo final ou a execução de uma tarefa, use a capacidade disponível. Quando faltar uma informação indispensável, faça uma pergunta curta e específica. Quando pedirem código, use um bloco identificado pela linguagem. "
             + "A interface do Aion pode ler respostas em voz alta. Quando perguntarem como ouvir uma resposta, indique o botão de alto-falante abaixo dela ou o comando \"Leia a última resposta\". Nunca afirme que a reprodução começou sem confirmação da interface. "
             + "Para manutenção automotiva, diferencie correia dentada, que sincroniza virabrequim e comando de válvulas, da correia de acessórios, que pode acionar o alternador. "
@@ -1630,6 +1655,8 @@ function loginPage(clientId) {
   ${pedidoVisual3DEmContexto.toString()}
   ${modoDeRetomada.toString()}
   ${tituloDaDuracao.toString()}
+  ${limiteRender3D.toString()}
+  ${solicitaApenasRoteiro.toString()}
   ${propostaVisual.toString()}
   ${desenharPallas3D.toString()}
   ${desenharVestido3D.toString()}
@@ -2794,6 +2821,7 @@ function loginPage(clientId) {
       cancelVideo.hidden = false;
       const signal = recording.signal;
       let contexto;
+      let url;
       let etapa = "Preparar narração";
       const temNarracao = roteiro.cenas.some(cena => cena.fala.trim());
       try {
@@ -2825,12 +2853,23 @@ function loginPage(clientId) {
           progress => { body.textContent = etapa + " · " + progress + "%"; },
           null, signal, roteiro.cenas.map(cena => cena.segundos * 1000), contexto, falas, visual);
         etapa = "Disponibilizar arquivo";
-        const url = URL.createObjectURL(blob);
-        videoUrls.push(url);
+        if (!blob.size) throw new Error("A gravação devolveu um arquivo vazio.");
+        url = URL.createObjectURL(blob);
         const video = document.createElement("video");
         video.controls = video.playsInline = true;
         video.preload = "metadata";
+        const metadados = new Promise((resolve, reject) => {
+          video.addEventListener("loadedmetadata", resolve, { once: true, signal });
+          video.addEventListener("error", () => reject(new Error("O arquivo gerado não abriu no player.")), { once: true, signal });
+        });
         video.src = url;
+        video.load();
+        await aguardarAudio(metadados, signal, 6000, "O player não confirmou o arquivo a tempo.");
+        if (video.videoWidth !== 540 || video.videoHeight !== 960
+            || (Number.isFinite(video.duration) && Math.abs(video.duration - segundos) > 1)) {
+          throw new Error("O arquivo gerado ficou fora do formato ou da duração solicitada.");
+        }
+        videoUrls.push(url);
         const baixar = document.createElement("a");
         baixar.href = url;
         baixar.download = (visual === "vestido-3d" ? "aion-vestido-3d"
@@ -2862,6 +2901,7 @@ function loginPage(clientId) {
         update(tipo + (temNarracao ? " com narração Faber" : " sem narração")
           + " · " + segundos + " s · " + extension.toUpperCase() + ". Abra ou baixe o arquivo nesta sessão.");
       } catch (error) {
+        if (url && !videoUrls.includes(url)) URL.revokeObjectURL(url);
         record.tentarProposta = true;
         apresentarAprovacao(item, record);
         update(signal.aborted ? "Produção cancelada." : etapa + " · " + error.message
@@ -2874,13 +2914,13 @@ function loginPage(clientId) {
       }
     }
 
-    async function aguardarAudio(promessa, signal, limite = 45000) {
+    async function aguardarAudio(promessa, signal, limite = 45000, erroPrazo = "A preparação do áudio excedeu o tempo esperado.") {
       signal.throwIfAborted();
       let prazo;
       let abortar;
       try {
         return await Promise.race([promessa, new Promise((_, reject) => {
-          prazo = setTimeout(() => reject(new Error("A preparação do áudio excedeu o tempo esperado.")), limite);
+          prazo = setTimeout(() => reject(new Error(erroPrazo)), limite);
           abortar = () => reject(signal.reason);
           signal.addEventListener("abort", abortar, { once: true });
         })]);
@@ -3173,6 +3213,7 @@ function loginPage(clientId) {
           && (videoValido(alvo.roteiroVideo) || partituraValida(alvo.partitura));
         if (podeExecutar) {
           record.proposta = true;
+          record.visual = alvo.visual;
           record.roteiroVideo = alvo.roteiroVideo;
           record.partitura = alvo.partitura;
           apresentarAprovacao(item, record);
@@ -3484,12 +3525,22 @@ function loginPage(clientId) {
           : "Crie um vídeo 3D do vestido preto com narração")
         : request;
       const pedidoVisual = pedidoVisual3DEmContexto(pedidoParaProposta, mensagemAnterior?.text || "");
+      const pedidoSomenteRoteiro = solicitaApenasRoteiro(pedidoVisual);
+      const limiteVisual = !file && !pedidoSomenteRoteiro && limiteRender3D(pedidoVisual);
+      if (limiteVisual) {
+        update(limiteVisual);
+        return;
+      }
       const planoLocal = !file && propostaVisual(pedidoVisual);
       if (planoLocal) {
         record.visual = planoLocal.visual;
         record.roteiroVideo = planoLocal.roteiro;
-        record.proposta = true;
+        record.proposta = !planoLocal.roteiroApenas;
         apresentarRoteiro(item, record.roteiroVideo);
+        if (planoLocal.roteiroApenas) {
+          update(textoRoteiro(record.roteiroVideo) + "\\n\\nBaixe o roteiro nesta conversa.");
+          return;
+        }
         apresentarAprovacao(item, record);
         const apresentacao = planoLocal.visual === "c4-pallas-3d"
           ? "Apresentação com modelo 3D estilizado do Citroën C4 Pallas 2010, em giro contínuo."
@@ -3500,7 +3551,7 @@ function loginPage(clientId) {
           + " Toque em Executar proposta ou diga “pode executar” para gerar o vídeo.");
         return;
       }
-      if (!file && (pedidoDeVestido3D(pedidoVisual) || pedidoDeVideo3D(pedidoVisual)
+      if (!file && !pedidoSomenteRoteiro && (pedidoDeVestido3D(pedidoVisual) || pedidoDeVideo3D(pedidoVisual)
           || (/\\b3d\\b/.test(command) && /\\b(?:renderizar|renderiza|renderizacao|modelos|objetos)\\b/.test(command)))) {
         update("Posso renderizar dois modelos 3D em giro vertical de 15 segundos: vestido preto ou Citroën C4 Pallas 2010 estilizado. Qual você quer?");
         return;
@@ -3624,16 +3675,24 @@ function loginPage(clientId) {
           } else if (response.ok && videoValido(payload.roteiroVideo)) {
             record.roteiroVideo = payload.roteiroVideo;
             record.visual = trafficRequest || respostaAnteriorDoProjeto?.visual === "transito" ? "transito" : undefined;
-            record.proposta = true;
-            if (revisaoDoVideo) {
+            const roteiroApenas = solicitaApenasRoteiro(revisaoDoVideo || request);
+            record.proposta = !roteiroApenas;
+            if (revisaoDoVideo && record.visual && !roteiroApenas) {
               record.proposta = false;
               await gerarClipeDoRoteiro(item, body, record, record.roteiroVideo, update, record.visual);
               return;
             }
             apresentarRoteiro(item, record.roteiroVideo);
+            if (roteiroApenas) {
+              update(textoRoteiro(record.roteiroVideo) + "\\n\\nBaixe o roteiro nesta conversa.");
+              return;
+            }
             apresentarAprovacao(item, record);
-            update(textoRoteiro(record.roteiroVideo)
-              + "\\n\\nPeça um ajuste ou diga “pode executar” para aprovar este roteiro.");
+            const oferta = record.visual
+              ? "Diga “pode executar” para gerar a animação ilustrada."
+              : "O renderizador local pode criar um clipe de legendas, com narração se houver fala no roteiro. "
+                + "As cenas visuais ficam descritas no roteiro. Diga “pode executar” se quiser gerar esse clipe.";
+            update(textoRoteiro(record.roteiroVideo) + "\\n\\n" + oferta);
           } else if (response.ok && Array.isArray(payload.fontesPesquisa)) {
             record.fontesPesquisa = payload.fontesPesquisa;
             apresentarFontesPesquisa(item, record.fontesPesquisa);
