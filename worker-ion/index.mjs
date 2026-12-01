@@ -3,7 +3,7 @@ import { arquivosEmD1 } from "./arquivos-d1.mjs";
 import { arquivosDoDono, consultarTarefa, guardarJingle, receberVideo3D, referenciaDaTarefa, reservarVideo3D } from "./arquivos.mjs";
 import { paginaExecutor } from "./executor-javascript.mjs";
 import { caminhosSincronismo, scriptSincronismo } from "./catalogo-sincronismo.mjs";
-import { consultarCotacaoDolar, pedidoDeCotacaoDolar } from "./cotacao.mjs";
+import { consultarCotacaoDolar, pedidoDeCotacaoDolar, valorEmReaisParaDolar } from "./cotacao.mjs";
 import { servirVozFaber } from "./voz-faber.mjs";
 import { protectOwnerRoute } from "../integracoes/ion-controle-dono.mjs";
 
@@ -1043,8 +1043,9 @@ async function responderConversa(request, env, armazenamento) {
     const tipo = recuperandoMusica ? "musica" : tipoDeProducao(pedido, projeto);
     const assunto = assuntoDaPesquisa(pedido);
     if (!tipo || assunto) {
-      if (pedidoDeCotacaoDolar(pedido)) {
-        const texto = await consultarCotacaoDolar();
+      const reais = valorEmReaisParaDolar(pedido);
+      if (pedidoDeCotacaoDolar(pedido, reais)) {
+        const texto = await consultarCotacaoDolar(undefined, undefined, reais);
         const headers = { "Cache-Control": "no-store" };
         return texto
           ? Response.json({ texto }, { headers })
@@ -1188,7 +1189,9 @@ function assuntoDaPesquisa(pedido) {
   const busca = /^(?:(?:você )?(?:pode|consegue) )?(?:pesquis[ae]|pesquisar|procure|procurar|busque|buscar)(?:\s+(?:para mim|pra mim|na (?:internet|web|wikip[eé]dia)))*/i.exec(limpo);
   if (!busca || !/^[\s:,-]/.test(limpo.slice(busca[0].length))) return "";
   const assunto = limpo.slice(busca[0].length).trim().replace(/^[\s:,-]+/, "")
-    .replace(/^(?:informaç(?:ão|ões) sobre|sobre)\s+/i, "").replace(/[?.!]+$/, "").trim();
+    .replace(/^(?:informaç(?:ão|ões) sobre|sobre)\s+/i, "")
+    .replace(/(?:[,;.]\s*|\s+)\b(?:e\s+)?(?:retorne|traga|inclua|mostre|informe|cite|me envie)\s+(?:um\s+|os\s+|as\s+)?(?:links?|fontes?|referências?)\b[\s\S]*$/i, "")
+    .replace(/[?.!]+$/, "").trim();
   return assunto.length >= 2 && assunto.length <= 180 && !/https?:\/\//i.test(assunto) ? assunto : "";
 }
 
