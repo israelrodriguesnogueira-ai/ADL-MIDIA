@@ -34,9 +34,10 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platforms;android-35 build-tools;35.0.0'
+      # O Client ID público padrão é o mesmo exibido pelo login web do Aion.
       - name: Validar configuração OAuth antes de gerar APK
         env:
-          AION_GOOGLE_CLIENT_ID: ${{ vars.AION_GOOGLE_CLIENT_ID }}
+          AION_GOOGLE_CLIENT_ID: ${{ vars.AION_GOOGLE_CLIENT_ID || '120283021225-eugt1idpu2vfh4eqa4i3itqkgm7f3ila.apps.googleusercontent.com' }}
         run: |
           if [ -z "$AION_GOOGLE_CLIENT_ID" ]; then
             echo "::error::AION_GOOGLE_CLIENT_ID ausente nas variáveis do repositório. APK com login desativado não será publicado."
@@ -48,7 +49,7 @@ jobs:
           fi
       - name: Compilar e verificar
         env:
-          ORG_GRADLE_PROJECT_AION_GOOGLE_CLIENT_ID: ${{ vars.AION_GOOGLE_CLIENT_ID }}
+          ORG_GRADLE_PROJECT_AION_GOOGLE_CLIENT_ID: ${{ vars.AION_GOOGLE_CLIENT_ID || '120283021225-eugt1idpu2vfh4eqa4i3itqkgm7f3ila.apps.googleusercontent.com' }}
         run: gradle :app:assembleDebug :app:lintDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
