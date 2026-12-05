@@ -1,6 +1,7 @@
 name: Aion Android
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - 'aion/android-native'
@@ -51,6 +52,12 @@ jobs:
         env:
           ORG_GRADLE_PROJECT_AION_GOOGLE_CLIENT_ID: ${{ vars.AION_GOOGLE_CLIENT_ID || '120283021225-eugt1idpu2vfh4eqa4i3itqkgm7f3ila.apps.googleusercontent.com' }}
         run: gradle :app:assembleDebug :app:lintDebug --no-daemon
+      - name: Verificar assinatura e registrar APK
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
+          sha256sum "$APK" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: aion-android-debug
