@@ -1,3 +1,4 @@
+import { clienteGalaxy, testeGalaxy } from "./teste-galaxy.mjs";
 import { executarMotor, limiteCompartilhado } from "./motores-ia.mjs";
 import { arquivosEmD1 } from "./arquivos-d1.mjs";
 import { arquivosDoDono, consultarTarefa, guardarJingle, receberVideo3D, referenciaDaTarefa, reservarVideo3D } from "./arquivos.mjs";
@@ -109,6 +110,29 @@ export default {
     if (path.startsWith("/aion-voz/")) return servirVozFaber(request, path);
     if (path === "/executor-javascript" && request.method === "GET") return paginaExecutor();
     const armazenamento = env.ION_VIDEOS_DB ? arquivosEmD1(env.ION_VIDEOS_DB) : undefined;
+    if (path === "/aion-galaxy.py" && request.method === "GET") {
+      return new Response(clienteGalaxy, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    }
+    const galaxy = path.match(/^\/api\/galaxy\/teste(?:\/([0-9a-f-]{36})(\/aparelho)?)?$/);
+    if (galaxy) {
+      const executar = async () => {
+        try { return await testeGalaxy(request, env.ION_VIDEOS_DB, { id: galaxy[1], aparelho: Boolean(galaxy[2]) }); }
+        catch { return Response.json({ erro: "Serviço de teste do Galaxy indisponível." }, { status: 502 }); }
+      };
+      if (galaxy[2]) return executar();
+      const ownerEmail = env.ION_OWNER_EMAIL?.trim().toLowerCase();
+      const audience = env.ION_GOOGLE_CLIENT_ID?.trim();
+      if (!ownerEmail?.endsWith("@gmail.com") || !/^[a-z0-9-]+\.apps\.googleusercontent\.com$/.test(audience ?? "")) {
+        return Response.json({ erro: "Autenticação não configurada." }, { status: 503 });
+      }
+      return protectOwnerRoute({
+        owner: { issuer: GOOGLE_ISSUER, subject: ownerEmail },
+        verifySession: () => verifyGoogleIdentity(request, audience),
+        audit: ({ actor, ...event }) => console.warn(JSON.stringify(event)),
+        action: "teste_galaxy",
+        resource: "ion",
+      }, executar)(request);
+    }
     const resultado3D = path.match(/^\/api\/video\/3d\/resultado\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/);
     if (resultado3D) {
       try { return await receberVideo3D(request, armazenamento, resultado3D[1]); }
@@ -3941,6 +3965,45 @@ function loginPage(clientId) {
     document.getElementById("entrada").hidden = true;
     document.getElementById("painel").hidden = false;
     connectCommands(areas, credential);
+    const testeGalaxyBotao = document.createElement("button");
+    testeGalaxyBotao.type = "button";
+    testeGalaxyBotao.textContent = "Testar conexão com o Galaxy";
+    const testeGalaxyStatus = document.createElement("div");
+    testeGalaxyStatus.setAttribute("role", "status");
+    document.getElementById("painel").append(testeGalaxyBotao, testeGalaxyStatus);
+    const galaxyHeaders = { Authorization: "Bearer " + credential };
+    async function galaxyJson(url, method = "GET") {
+      const resposta = await fetch(url, { method, headers: galaxyHeaders, cache: "no-store" });
+      const dados = await resposta.json();
+      if (!resposta.ok) throw new Error(dados.erro || "Falha ao consultar o teste do Galaxy.");
+      return dados;
+    }
+    testeGalaxyBotao.onclick = async () => {
+      testeGalaxyBotao.disabled = true;
+      testeGalaxyStatus.textContent = "Criando teste…";
+      try {
+        const tarefa = await galaxyJson("/api/galaxy/teste", "POST");
+        const comando = document.createElement("pre");
+        comando.textContent = 'curl -fsS --max-time 20 "' + location.origin + '/aion-galaxy.py" -o aion-galaxy.py && python aion-galaxy.py "' + location.origin + '" ' + tarefa.id;
+        const codigo = document.createElement("code");
+        codigo.textContent = tarefa.token;
+        const verificar = document.createElement("button");
+        verificar.type = "button";
+        verificar.textContent = "Consultar resultado";
+        const resultado = document.createElement("p");
+        verificar.onclick = async () => {
+          verificar.disabled = true;
+          try {
+            const status = await galaxyJson("/api/galaxy/teste/" + tarefa.id);
+            resultado.textContent = status.estado === "completed" ? "Galaxy concluiu o teste. Saída: " + status.saida : "Aguardando execução no Galaxy.";
+            if (status.estado === "completed") codigo.remove();
+          } catch (erro) { resultado.textContent = erro.message; }
+          finally { verificar.disabled = false; }
+        };
+        testeGalaxyStatus.replaceChildren("Execute no Termux do Galaxy e informe o código temporário quando solicitado.", comando, codigo, verificar, resultado);
+      } catch (erro) { testeGalaxyStatus.textContent = erro.message; }
+      finally { testeGalaxyBotao.disabled = false; }
+    };
     const importacao = document.createElement("label");
     importacao.className = "ion-arquivo-privado";
     importacao.textContent = "Guardar vídeo privado (MP4 ou WebM, até 1,5 MB) ";
