@@ -1,0 +1,105 @@
+const states = new Set(["MONITORING", "ERROR_ADB", "ERROR_OPENING", "ERROR_OCR_UNCERTAIN", "ERROR_NOT_DEMO", "STOPPED"]);
+const duration = 10 * 60_000;
+
+function hex(bytes) {
+  return Array.from(bytes, value => value.toString(16).padStart(2, "0")).join("");
+}
+
+async function digest(token) {
+  const bytes = new TextEncoder().encode(token);
+  return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+}
+
+function json(body, status = 200) {
+  return Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+}
+
+function normalizeMarket(value) {
+  if (typeof value?.asset !== "string" || !/^[A-Z]{3}\/[A-Z]{3}(?:\(OTC\))?$/.test(value.asset)
+      || value.account_mode !== "DEMO" || !Number.isInteger(value.timer_sec)
+      || value.timer_sec < 0 || value.timer_sec > 999
+      || typeof value.confidence !== "number" || value.confidence < 0.85 || value.confidence > 1) return null;
+  const { asset, timer_sec, confidence, account_mode } = value;
+  return { asset, timer_sec, confidence, account_mode };
+}
+
+export async function monitorGalaxy(request, db, { id, sync, stop }) {
+  if (!db) return json({ erro: "Banco indisponível." }, 503);
+  if (request.method !== (id && !sync && !stop ? "GET" : "POST")) {
+    return json({ erro: "Método indisponível." }, 405);
+  }
+  const token = sync ? request.headers.get("Authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1] : null;
+  if (sync && !token) return json({ erro: "Código ausente." }, 401);
+
+  await db.prepare(`CREATE TABLE IF NOT EXISTS ion_galaxy_monitor (
+    id TEXT PRIMARY KEY, token_hash TEXT NOT NULL, expires INTEGER NOT NULL,
+    state TEXT NOT NULL DEFAULT 'IDLE', seq INTEGER NOT NULL DEFAULT 0,
+    reads INTEGER NOT NULL DEFAULT 0, market TEXT, updated INTEGER, stopped INTEGER
+  )`).run();
+  const now = Date.now();
+  if (!id) {
+    const id = crypto.randomUUID();
+    const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+    const expires = now + duration;
+    await db.prepare("DELETE FROM ion_galaxy_monitor WHERE expires < ?").bind(now - 86400000).run();
+    await db.prepare("INSERT INTO ion_galaxy_monitor (id, token_hash, expires) VALUES (?, ?, ?)")
+      .bind(id, await digest(token), expires).run();
+    return json({ id, token, expires }, 201);
+  }
+  if (stop) {
+    await db.prepare("UPDATE ion_galaxy_monitor SET stopped = ? WHERE id = ? AND stopped IS NULL").bind(now, id).run();
+    return json({ id, stopped: true });
+  }
+  if (!sync) {
+    const row = await db.prepare("SELECT expires, state, reads, market, updated, stopped FROM ion_galaxy_monitor WHERE id = ?")
+      .bind(id).first();
+    if (!row) return json({ erro: "Sessão inexistente." }, 404);
+    return json({ ...row, market: row.market ? JSON.parse(row.market) : null });
+  }
+
+  const tokenHash = await digest(token);
+  const row = await db.prepare("SELECT stopped, expires FROM ion_galaxy_monitor WHERE id = ? AND token_hash = ?")
+    .bind(id, tokenHash).first();
+  if (!row) return json({ erro: "Código inválido." }, 401);
+  if (row.stopped || row.expires <= now) return json({ action: "STOP" });
+
+  const reader = request.body?.getReader();
+  if (!reader) return json({ erro: "Dados ausentes." }, 400);
+  let raw = "";
+  let size = 0;
+  const decoder = new TextDecoder();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > 2048) {
+      await reader.cancel();
+      return json({ erro: "Telemetria acima do limite." }, 413);
+    }
+    raw += decoder.decode(value, { stream: true });
+  }
+  let payload;
+  try { payload = JSON.parse(raw + decoder.decode()); }
+  catch { return json({ erro: "JSON inválido." }, 400); }
+  if (payload?.state === "IDLE") {
+    const opened = await db.prepare(`UPDATE ion_galaxy_monitor SET state = 'OPENING', updated = ?
+      WHERE id = ? AND state = 'IDLE' AND stopped IS NULL AND expires > ? RETURNING id`)
+      .bind(now, id, now).first();
+    return json({ action: opened ? "OPEN_BROWSER" : "STOP" });
+  }
+
+  const seq = payload?.seq;
+  const state = payload?.state;
+  if (!states.has(state) || !Number.isInteger(seq) || seq < 1 || seq > 121) {
+    return json({ erro: "Estado ou sequência inválida." }, 400);
+  }
+  const market = state === "MONITORING" ? normalizeMarket(payload.market) : null;
+  if (state === "MONITORING" && !market) return json({ erro: "Leitura inválida." }, 400);
+  await db.prepare(`UPDATE ion_galaxy_monitor SET state = ?, seq = ?, reads = reads + ?, market = ?, updated = ?,
+    stopped = CASE WHEN ? = 'STOPPED' THEN ? ELSE stopped END
+    WHERE id = ? AND seq < ? AND stopped IS NULL AND expires > ? AND state <> 'IDLE'`)
+    .bind(state, seq, market ? 1 : 0, market ? JSON.stringify(market) : null, now, state, now, id, seq, now).run();
+  return json({ action: state === "STOPPED" ? "STOP" : "MONITOR" });
+}
+
+export const monitorGalaxyClient = "import argparse\nimport csv\nimport getpass\nimport io\nimport json\nimport re\nimport subprocess\nimport time\nfrom urllib.parse import urlsplit\n\n\nTARGET = \"https://iqoption.com/\"\nFIELDS = (\"asset\", \"timer\", \"account_mode\")\nBOX = re.compile(r\"\\d+,\\d+,\\d+,\\d+\")\n\n\ndef run(args, data=None, timeout=12):\n    return subprocess.run(\n        args, input=data, capture_output=True, check=True, timeout=timeout,\n    ).stdout\n\n\ndef read_regions(path):\n    with open(path, encoding=\"utf-8\") as file:\n        regions = json.load(file)\n    if set(regions) != set(FIELDS):\n        raise ValueError(\"Informe os recortes asset, timer e account_mode.\")\n    for name, box in regions.items():\n        if not isinstance(box, list) or not BOX.fullmatch(\",\".join(map(str, box))):\n            raise ValueError(f\"Recorte inválido: {name}.\")\n        x1, y1, x2, y2 = box\n        if x1 >= x2 or y1 >= y2:\n            raise ValueError(f\"Recorte invertido: {name}.\")\n    return regions\n\n\ndef adb_serial():\n    lines = run([\"adb\", \"devices\"]).decode().splitlines()\n    devices = [parts[0] for line in lines if len(parts := line.split()) == 2 and parts[1] == \"device\"]\n    if len(devices) != 1:\n        raise ValueError(\"Conecte exatamente um aparelho autorizado ao ADB.\")\n    return devices[0]\n\n\ndef recognize(image, box, digits=False):\n    x1, y1, x2, y2 = box\n    if x2 > image.width or y2 > image.height:\n        raise ValueError(\"O recorte não cabe na tela atual.\")\n    buffer = io.BytesIO()\n    image.crop((x1, y1, x2, y2)).convert(\"L\").save(buffer, format=\"PNG\")\n    args = [\"tesseract\", \"stdin\", \"stdout\", \"--psm\", \"7\"]\n    if digits:\n        args.extend([\"-c\", \"tessedit_char_whitelist=0123456789\"])\n    args.append(\"tsv\")\n    rows = csv.DictReader(io.StringIO(run(args, buffer.getvalue()).decode()), delimiter=\"\\t\")\n    words = [(row[\"text\"].strip(), float(row[\"conf\"])) for row in rows if row[\"text\"].strip()]\n    if not words or min(score for _, score in words) < 85:\n        raise ValueError(\"Leitura OCR abaixo da confiança mínima.\")\n    return \" \".join(word for word, _ in words), min(score for _, score in words) / 100\n\n\ndef read_market(adb, regions):\n    from PIL import Image\n\n    activity = run(adb + [\"shell\", \"dumpsys\", \"activity\", \"activities\"]).decode()\n    if not any(\n        \"com.android.chrome/\" in line\n        for line in activity.splitlines()\n        if \"mResumedActivity\" in line or \"topResumedActivity\" in line\n    ):\n        raise ValueError(\"O Chrome não está em primeiro plano.\")\n    raw = run(adb + [\"exec-out\", \"screencap\", \"-p\"])\n    with Image.open(io.BytesIO(raw)) as image:\n        asset, a = recognize(image, regions[\"asset\"])\n        timer, t = recognize(image, regions[\"timer\"], digits=True)\n        mode, m = recognize(image, regions[\"account_mode\"])\n    asset = asset.upper().replace(\" \", \"\")\n    if not re.fullmatch(r\"[A-Z]{3}/[A-Z]{3}(?:\\(OTC\\))?\", asset):\n        raise ValueError(\"O ativo não corresponde ao formato esperado.\")\n    if not re.fullmatch(r\"[0-9]{1,3}\", timer):\n        raise ValueError(\"O contador está ilegível.\")\n    if mode.upper() not in {\"DEMO\", \"DEMONSTRAÇÃO\", \"CONTA DEMO\", \"CONTA DE PRÁTICA\"}:\n        return {\"state\": \"ERROR_NOT_DEMO\", \"market\": None}\n    return {\n        \"state\": \"MONITORING\",\n        \"market\": {\n            \"asset\": asset,\n            \"timer_sec\": int(timer),\n            \"account_mode\": \"DEMO\",\n            \"confidence\": min(a, t, m),\n        },\n    }\n\n\ndef request(origin, task, token, payload):\n    headers = f\"Authorization: Bearer {token}\\nContent-Type: application/json\\n\"\n    endpoint = f\"{origin}/api/galaxy/monitor/{task}/sync\"\n    data = json.dumps(payload, separators=(\",\", \":\"))\n    output = run(\n        [\"curl\", \"-fsS\", \"--max-time\", \"10\", \"-H\", \"@-\", \"--data-binary\", data, endpoint],\n        headers.encode(),\n    )\n    return json.loads(output)\n\n\ndef monitor(args):\n    regions = read_regions(args.regions)\n    host = urlsplit(args.origin)\n    if (host.scheme != \"https\" or not host.hostname or host.username or host.password\n            or host.path not in (\"\", \"/\") or host.query or host.fragment):\n        raise ValueError(\"Informe a origem HTTPS do AION.\")\n    if not re.fullmatch(r\"[0-9a-f-]{36}\", args.task):\n        raise ValueError(\"ID de tarefa inválido.\")\n    token = getpass.getpass(\"Código temporário do monitor: \").strip()\n    if not re.fullmatch(r\"[0-9a-f]{64}\", token):\n        raise ValueError(\"Código temporário inválido.\")\n    if input(\"Autoriza abrir a IQ Option e enviar leituras do modo demo ao painel? [s/N] \").lower() != \"s\":\n        return\n\n    origin = f\"https://{host.netloc}\"\n    command = request(origin, args.task, token, {\"state\": \"IDLE\"})\n    if command.get(\"action\") != \"OPEN_BROWSER\":\n        raise ValueError(\"O painel não retornou uma autorização de abertura.\")\n    try:\n        adb = [\"adb\", \"-s\", adb_serial()]\n    except (ValueError, OSError, subprocess.SubprocessError):\n        request(origin, args.task, token, {\"state\": \"ERROR_ADB\"})\n        raise\n    try:\n        run(adb + [\"shell\", \"am\", \"start\", \"-W\", \"-a\",\n                   \"android.intent.action.VIEW\", \"-d\", TARGET, \"-p\", \"com.android.chrome\"])\n    except (OSError, subprocess.SubprocessError):\n        request(origin, args.task, token, {\"state\": \"ERROR_OPENING\"})\n        raise\n    print(\"Chrome aberto. Aguardando a sala de demonstração no Galaxy.\")\n    print(\"Pressione Ctrl+C no Termux para encerrar o cliente.\")\n    for seq in range(1, 121):\n        time.sleep(1)\n        try:\n            connected = run(adb + [\"get-state\"]).strip() == b\"device\"\n        except (OSError, subprocess.SubprocessError):\n            connected = False\n        if not connected:\n            telemetry = {\"state\": \"ERROR_ADB\"}\n        else:\n            try:\n                telemetry = read_market(adb, regions)\n            except (ValueError, OSError, subprocess.SubprocessError):\n                telemetry = {\"state\": \"ERROR_OCR_UNCERTAIN\"}\n        telemetry[\"seq\"] = seq\n        for attempt in range(3):\n            try:\n                response = request(origin, args.task, token, telemetry)\n                break\n            except (OSError, ValueError, subprocess.SubprocessError):\n                if attempt == 2:\n                    raise\n                time.sleep(1)\n        if response.get(\"action\") == \"STOP\":\n            break\n    request(origin, args.task, token, {\"state\": \"STOPPED\", \"seq\": 121})\n\n\ndef main():\n    parser = argparse.ArgumentParser()\n    parser.add_argument(\"origin\")\n    parser.add_argument(\"task\")\n    parser.add_argument(\"regions\")\n    try:\n        monitor(parser.parse_args())\n    except KeyboardInterrupt:\n        print(\"\\nMonitor interrompido no Galaxy.\")\n    except (ValueError, OSError, subprocess.SubprocessError) as error:\n        parser.exit(1, f\"Monitor interrompido: {error}\\n\")\n\n\nif __name__ == \"__main__\":\n    main()\n";
