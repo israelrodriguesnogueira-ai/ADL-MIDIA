@@ -130,6 +130,7 @@ export default {
       return protectOwnerRoute({
         owner: { issuer: GOOGLE_ISSUER, subject: ownerEmail },
         verifySession: () => verifyGoogleIdentity(request, audience),
+        audit: ({ actor, ...event }) => console.warn(JSON.stringify(event)),
         action: "monitor_galaxy",
         resource: "ion",
       }, run)(request);
