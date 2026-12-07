@@ -1,4 +1,4 @@
-import { monitorGalaxy, monitorGalaxyClient } from "./monitor-galaxy.mjs";
+import { galaxyDevice, monitorGalaxy, monitorGalaxyClient } from "./monitor-galaxy.mjs";
 import { clienteGalaxy, testeGalaxy } from "./teste-galaxy.mjs";
 import { executarMotor, limiteCompartilhado } from "./motores-ia.mjs";
 import { arquivosEmD1 } from "./arquivos-d1.mjs";
@@ -118,12 +118,16 @@ export default {
       return new Response(monitorGalaxyClient, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
     }
     const mon = path.match(/^\/api\/galaxy\/monitor(?:\/([0-9a-f-]{36})(\/(sync|stop))?)?$/);
-    if (mon) {
+    const device = path.match(/^\/api\/galaxy\/device\/(status|register|poll|heartbeat)$/);
+    if (mon || device) {
       const run = async () => {
-        try { return await monitorGalaxy(request, env.ION_VIDEOS_DB, { id: mon[1], sync: mon[3] === "sync", stop: mon[3] === "stop" }); }
+        try {
+          return device ? await galaxyDevice(request, env.ION_VIDEOS_DB, device[1])
+            : await monitorGalaxy(request, env.ION_VIDEOS_DB, { id: mon[1], sync: mon[3] === "sync", stop: mon[3] === "stop" });
+        }
         catch { return Response.json({ erro: "Monitor do Galaxy indisponível." }, { status: 502 }); }
       };
-      if (mon[3] === "sync") return run();
+      if (mon?.[3] === "sync" || ["poll", "heartbeat"].includes(device?.[1])) return run();
       const ownerEmail = env.ION_OWNER_EMAIL?.trim().toLowerCase();
       const audience = env.ION_GOOGLE_CLIENT_ID?.trim();
       if (!ownerEmail || !audience) return new Response("Acesso indisponível.", { status: 503 });
@@ -4030,7 +4034,43 @@ function loginPage(clientId) {
     iniciarMonitor.type = "button";
     iniciarMonitor.textContent = "Monitorar IQ Option (demo)";
     const monitorStatus = document.createElement("div");
-    document.getElementById("painel").append(iniciarMonitor, monitorStatus);
+    const deviceStatus = document.createElement("p");
+    const registerDevice = document.createElement("button");
+    registerDevice.type = "button";
+    registerDevice.textContent = "Ativar cliente Galaxy";
+    const setupDevice = document.createElement("div");
+    document.getElementById("painel").append(deviceStatus, registerDevice, setupDevice, iniciarMonitor, monitorStatus);
+    async function consultarGalaxy() {
+      try {
+        const device = await galaxyJson("/api/galaxy/device/status");
+        deviceStatus.textContent = device.online ? "Galaxy online" : "Galaxy offline";
+        registerDevice.disabled = device.online;
+      } catch { deviceStatus.textContent = "Estado do Galaxy indisponível"; }
+      setTimeout(consultarGalaxy, 5000);
+    }
+    registerDevice.onclick = async () => {
+      registerDevice.disabled = true;
+      try {
+        const device = await galaxyJson("/api/galaxy/device/register", "POST");
+        const command = document.createElement("button");
+        command.type = "button";
+        command.textContent = "Copiar instalação";
+        const install = 'termux-wake-lock && curl -fsS --max-time 20 "' + location.origin
+          + '/aion-monitor.py" -o "$HOME/aion-monitor.py" && python "$HOME/aion-monitor.py" "'
+          + location.origin + '" resident "$HOME/aion-rois.json" --resident';
+        const key = document.createElement("button");
+        key.type = "button";
+        key.textContent = "Copiar chave do Galaxy";
+        command.onclick = () => navigator.clipboard.writeText(install);
+        key.onclick = () => navigator.clipboard.writeText(device.token);
+        setupDevice.replaceChildren(command, key);
+      } catch (error) {
+        setupDevice.textContent = error.message;
+      } finally {
+        registerDevice.disabled = false;
+      }
+    };
+    consultarGalaxy();
     iniciarMonitor.onclick = async () => {
       iniciarMonitor.disabled = true;
       try {
