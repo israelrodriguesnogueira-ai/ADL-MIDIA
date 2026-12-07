@@ -4070,7 +4070,11 @@ function loginPage(clientId) {
           try {
             const status = await galaxyJson(caminho);
             if (status.stopped || status.expires <= Date.now()) {
-              leitura.textContent = status.stopped ? "Monitor encerrado." : "Sessão vencida.";
+              const fim = status.stopped ? "Monitor encerrado." : "Sessão vencida.";
+              const ultima = status.state === "OPENING" && status.reads === 0
+                ? "O cliente solicitou a abertura do Chrome e não enviou outra atualização."
+                : status.state === "STOPPED" ? "" : (nomes[status.state] || "");
+              leitura.textContent = fim + " Leituras válidas: " + status.reads + (ultima ? " · " + ultima : "");
               parar.disabled = true;
               iniciarMonitor.disabled = false;
               token.value = "";
@@ -4078,7 +4082,7 @@ function loginPage(clientId) {
             }
             leitura.textContent = status.market
               ? status.market.asset + " · " + status.market.timer_sec + " s · DEMO · Leituras válidas: " + status.reads + (status.market.stake == null ? "" : " · Valor exibido: " + status.market.stake)
-              : nomes[status.state] || "Aguardando leitura";
+              : (nomes[status.state] || "Aguardando leitura") + " · Leituras válidas: " + status.reads;
           } catch (erro) { leitura.textContent = erro.message; }
           timer = setTimeout(consultarMonitor, 2000);
         }
