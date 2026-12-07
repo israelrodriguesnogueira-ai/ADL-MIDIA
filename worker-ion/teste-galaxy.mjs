@@ -1,4 +1,5 @@
 const prazo = 10 * 60_000;
+const retencaoResultado = 24 * 60 * 60_000;
 const idValido = /^[0-9a-f-]{36}$/;
 const tokenValido = /^[0-9a-f]{64}$/;
 
@@ -30,20 +31,22 @@ export async function testeGalaxy(request, db, { id, aparelho }) {
   )`).run();
 
   const agora = Date.now();
+  const limiteResultado = agora - retencaoResultado;
   if (!id) {
     const id = crypto.randomUUID();
     const token = hex(crypto.getRandomValues(new Uint8Array(32)));
     const desafio = hex(crypto.getRandomValues(new Uint8Array(16)));
     const expira = agora + prazo;
-    await db.prepare("DELETE FROM ion_galaxy_testes WHERE expira <= ?").bind(agora).run();
+    await db.prepare("DELETE FROM ion_galaxy_testes WHERE expira <= ? AND (concluido IS NULL OR concluido <= ?)")
+      .bind(agora, limiteResultado).run();
     await db.prepare("INSERT INTO ion_galaxy_testes (id, token_hash, desafio, expira) VALUES (?, ?, ?, ?)")
       .bind(id, await hash(token), desafio, expira).run();
     return json({ id, token, expira }, 201);
   }
 
   if (!aparelho) {
-    const row = await db.prepare("SELECT concluido, saida FROM ion_galaxy_testes WHERE id = ? AND expira > ?")
-      .bind(id, agora).first();
+    const row = await db.prepare("SELECT concluido, saida FROM ion_galaxy_testes WHERE id = ? AND (expira > ? OR concluido > ?)")
+      .bind(id, agora, limiteResultado).first();
     if (!row) return json({ erro: "Teste vencido ou inexistente." }, 404);
     return json({ id, estado: row.concluido ? "completed" : "queued", saida: row.saida });
   }
