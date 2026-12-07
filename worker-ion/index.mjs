@@ -4038,7 +4038,7 @@ function loginPage(clientId) {
         const caminho = "/api/galaxy/monitor/" + monitor.id;
         const instrucao = document.createElement("p");
         instrucao.textContent = "Salve os três recortes calibrados no Galaxy em aion-rois.json na pasta do Termux.";
-        const comando = 'curl -fsS --max-time 20 "' + location.origin + '/aion-monitor.py" -o aion-monitor.py && python aion-monitor.py "' + location.origin + '" ' + monitor.id + ' aion-rois.json';
+        const comando = 'curl -fsS --max-time 20 "' + location.origin + '/aion-monitor.py?build=20261207-stake" -o aion-monitor.py && python aion-monitor.py "' + location.origin + '" ' + monitor.id + ' aion-rois.json';
         const campo = document.createElement("textarea");
         campo.readOnly = true;
         campo.value = comando;
@@ -4077,7 +4077,7 @@ function loginPage(clientId) {
               return;
             }
             leitura.textContent = status.market
-              ? status.market.asset + " · " + status.market.timer_sec + " s · DEMO · Leituras válidas: " + status.reads
+              ? status.market.asset + " · " + status.market.timer_sec + " s · DEMO · Leituras válidas: " + status.reads + (status.market.stake == null ? "" : " · Valor exibido: " + status.market.stake)
               : nomes[status.state] || "Aguardando leitura";
           } catch (erro) { leitura.textContent = erro.message; }
           timer = setTimeout(consultarMonitor, 2000);
