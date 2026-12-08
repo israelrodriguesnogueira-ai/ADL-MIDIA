@@ -7,6 +7,8 @@ import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import java.security.MessageDigest
+import java.security.SecureRandom
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -53,7 +55,8 @@ class MainActivity : ComponentActivity() {
     private val captureConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val consent = result.data
         val owner = model.ownerIdentity()
-        if (result.resultCode == Activity.RESULT_OK && consent != null && owner != null) {
+        val ticket = model.takeBrowserTicket()
+        if (result.resultCode == Activity.RESULT_OK && consent != null && (owner != null || ticket != null)) {
             @Suppress("DEPRECATION")
             val metrics = android.util.DisplayMetrics().also { windowManager.defaultDisplay.getRealMetrics(it) }
             val service = Intent(this, DemoCaptureService::class.java)
@@ -62,6 +65,11 @@ class MainActivity : ComponentActivity() {
                 .putExtra("width", metrics.widthPixels)
                 .putExtra("height", metrics.heightPixels)
                 .putExtra("density", metrics.densityDpi)
+            ticket?.let {
+                service.putExtra("ticketId", it.id)
+                    .putExtra("ticketToken", it.token)
+                    .putExtra("ticketExpires", it.expires)
+            }
             startForegroundService(service)
             try {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://iqoption.com/"))
@@ -85,7 +93,21 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             MaterialTheme {
-                AionScreen(model, { model.signIn(this) }, ::startDemoCapture) { stopService(Intent(this, DemoCaptureService::class.java)) }
+                AionScreen(
+                    model, { model.signIn(this) }, ::startDemoCapture,
+                    stopDemo = { stopService(Intent(this, DemoCaptureService::class.java)) },
+                    openAuthorization = {
+                        val challenge = model.prepareBrowserApproval()
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(
+                                "https://aion-galaxy-homologacao.israelrodriguesnogueira.workers.dev/?android_demo=" + challenge
+                            )))
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            model.browserUnavailable()
+                        }
+                    },
+                    resumeAuthorization = { model.redeemBrowserApproval(::startDemoCapture) },
+                )
             }
         }
     }
@@ -103,6 +125,55 @@ internal class AionViewModel : ViewModel() {
     var messages by mutableStateOf(emptyList<Message>())
         private set
     var draft by mutableStateOf("")
+
+    private var browserSecret: String? = null
+    private var browserTicket: DemoTicket? = null
+    var browserPending by mutableStateOf(false)
+        private set
+
+    fun prepareBrowserApproval(): String {
+        val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val secret = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
+        browserSecret = secret
+        browserPending = true
+        feedback = "Autorize no navegador e volte ao AION."
+        return MessageDigest.getInstance("SHA-256").digest(secret.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+    }
+
+    fun browserUnavailable() {
+        browserSecret = null
+        browserPending = false
+        feedback = "O Galaxy não conseguiu abrir o navegador."
+    }
+
+    fun redeemBrowserApproval(startCapture: () -> Unit) {
+        val secret = browserSecret ?: return
+        if (busy) return
+        busy = true
+        viewModelScope.launch {
+            try {
+                val ticket = api.redeemNativeDemo(secret)
+                if (ticket == null) {
+                    feedback = "A autorização ainda não chegou. Confirme no painel pelo navegador."
+                } else {
+                    browserTicket = ticket
+                    browserSecret = null
+                    browserPending = false
+                    feedback = null
+                    startCapture()
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                feedback = "Não foi possível verificar a autorização. Tente novamente."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun takeBrowserTicket(): DemoTicket? = browserTicket.also { browserTicket = null }
 
     fun ownerIdentity(): String? = token
 
@@ -134,7 +205,7 @@ internal class AionViewModel : ViewModel() {
             } catch (error: CancellationException) {
                 throw error
             } catch (_: GetCredentialCancellationException) {
-                feedback = null
+                feedback = "Se a janela do Google fechar, use a autorização pelo navegador."
             } catch (_: OwnerAccessDenied) {
                 feedback = "Entre com a conta Google principal autorizada."
             } catch (_: Exception) {
@@ -183,7 +254,10 @@ internal class AionViewModel : ViewModel() {
 }
 
 @Composable
-private fun AionScreen(model: AionViewModel, signIn: () -> Unit, startDemo: () -> Unit, stopDemo: () -> Unit) {
+private fun AionScreen(
+    model: AionViewModel, signIn: () -> Unit, startDemo: () -> Unit, stopDemo: () -> Unit,
+    openAuthorization: () -> Unit, resumeAuthorization: () -> Unit,
+) {
     var expanded by remember { mutableStateOf(false) }
     val conversation = rememberLazyListState()
     LaunchedEffect(model.messages.size) {
@@ -237,6 +311,11 @@ private fun AionScreen(model: AionViewModel, signIn: () -> Unit, startDemo: () -
                 }
             } else {
                 Button(onClick = signIn, enabled = !model.busy) { Text("Entrar com Google") }
+                Button(onClick = openAuthorization, enabled = !model.busy) { Text("Autorizar monitor pelo navegador") }
+                if (model.browserPending) {
+                    Button(onClick = resumeAuthorization, enabled = !model.busy) { Text("Continuar após autorizar") }
+                }
+                TextButton(onClick = stopDemo) { Text("Parar monitor") }
                 model.feedback?.let { Text(it) }
             }
         }

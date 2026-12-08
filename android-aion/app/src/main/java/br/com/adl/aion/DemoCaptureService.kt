@@ -56,7 +56,13 @@ internal class DemoCaptureService : Service() {
         if (running) return START_NOT_STICKY
         val consent = intent?.getParcelableExtra<Intent>("consent")
         val owner = intent?.getStringExtra("owner")
-        if (consent == null || owner.isNullOrBlank() || intent == null) {
+        val ticketId = intent?.getStringExtra("ticketId")
+        val ticketToken = intent?.getStringExtra("ticketToken")
+        val ticketExpires = intent?.getLongExtra("ticketExpires", 0L) ?: 0L
+        val approved = if (ticketId != null && ticketToken != null && ticketExpires > System.currentTimeMillis()) {
+            DemoTicket(ticketId, ticketToken, ticketExpires)
+        } else null
+        if (consent == null || (owner.isNullOrBlank() && approved == null) || intent == null) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -79,7 +85,7 @@ internal class DemoCaptureService : Service() {
             display = capture.createVirtualDisplay("AION demo", width, height, density,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.surface, null, null)
             running = true
-            scope.launch { monitor(owner, reader, manager) }
+            scope.launch { monitor(owner, approved, reader, manager) }
         } catch (_: Exception) {
             android.widget.Toast.makeText(this, "Não foi possível iniciar a captura do AION.", android.widget.Toast.LENGTH_LONG).show()
             stopSelf()
@@ -87,10 +93,10 @@ internal class DemoCaptureService : Service() {
         return START_NOT_STICKY
     }
 
-    private suspend fun monitor(owner: String, reader: ImageReader, manager: NotificationManager) {
+    private suspend fun monitor(owner: String?, approved: DemoTicket?, reader: ImageReader, manager: NotificationManager) {
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         try {
-            val ticket = api.startNativeDemo(owner)
+            val ticket = approved ?: api.startNativeDemo(requireNotNull(owner))
             for (sequence in 1..120) {
                 delay(1_000)
                 if (!scope.isActive || System.currentTimeMillis() >= ticket.expires) break

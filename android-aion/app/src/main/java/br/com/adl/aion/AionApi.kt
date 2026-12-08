@@ -18,6 +18,12 @@ internal class AionApi {
         return DemoTicket(session.getString("id"), session.getString("token"), session.getLong("expires"))
     }
 
+    suspend fun redeemNativeDemo(secret: String): DemoTicket? {
+        val session = request("/api/galaxy/android-approval/redeem", null, JSONObject(), demo = true, challenge = secret)
+        if (session.optBoolean("pending")) return null
+        return DemoTicket(session.getString("id"), session.getString("token"), session.getLong("expires"))
+    }
+
     suspend fun syncNativeDemo(ticket: DemoTicket, reading: JSONObject): JSONObject =
         request("/api/galaxy/monitor/" + ticket.id + "/sync", ticket.token, reading, demo = true)
 
@@ -38,7 +44,7 @@ internal class AionApi {
             ?: throw IOException("O Aion não retornou uma resposta de texto.")
     }
 
-    private suspend fun request(path: String, token: String, body: JSONObject? = null, demo: Boolean = false): JSONObject =
+    private suspend fun request(path: String, token: String?, body: JSONObject? = null, demo: Boolean = false, challenge: String? = null): JSONObject =
         withContext(Dispatchers.IO) {
             val connection =
                 URL((if (demo) "https://aion-galaxy-homologacao.israelrodriguesnogueira.workers.dev"
@@ -49,7 +55,8 @@ internal class AionApi {
                 connection.connectTimeout = 12_000
                 connection.readTimeout = if (demo) 10_000 else 45_000
                 connection.setRequestProperty("Accept", "application/json")
-                connection.setRequestProperty("Authorization", "Bearer $token")
+                if (token != null) connection.setRequestProperty("Authorization", "Bearer $token")
+                if (challenge != null) connection.setRequestProperty("X-Aion-Android", challenge)
                 if (body != null) {
                     connection.requestMethod = "POST"
                     connection.doOutput = true
