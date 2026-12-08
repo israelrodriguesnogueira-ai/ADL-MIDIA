@@ -1,4 +1,4 @@
-const states = new Set(["MONITORING", "ERROR_ADB", "ERROR_OPENING", "ERROR_OCR_UNCERTAIN", "ERROR_CHROME_BACKGROUND", "ERROR_SCREEN_RATIO", "ERROR_SCREEN_TOOL", "ERROR_OCR_ASSET", "ERROR_OCR_TIMER", "ERROR_OCR_MODE", "ERROR_NOT_DEMO", "STOPPED"]);
+const states = new Set(["MONITORING", "ERROR_ADB", "ERROR_OPENING", "ERROR_OCR_UNCERTAIN", "ERROR_CHROME_BACKGROUND", "ERROR_SCREEN_RATIO", "ERROR_SCREEN_TOOL", "ERROR_OCR_ASSET", "ERROR_OCR_TIMER", "ERROR_OCR_PRICE", "ERROR_OCR_MODE", "ERROR_NOT_DEMO", "STOPPED"]);
 const duration = 10 * 60_000;
 
 function hex(bytes) {
@@ -47,9 +47,10 @@ export async function monitorGalaxy(request, db, { id, sync, stop }) {
     const id = crypto.randomUUID();
     const token = hex(crypto.getRandomValues(new Uint8Array(32)));
     const expires = now + duration;
+    const state = new URL(request.url).searchParams.get("client") === "android" ? "OPENING" : "IDLE";
     await db.prepare("DELETE FROM ion_galaxy_monitor WHERE expires < ?").bind(now - 86400000).run();
-    await db.prepare("INSERT INTO ion_galaxy_monitor (id, token_hash, expires) VALUES (?, ?, ?)")
-      .bind(id, await digest(token), expires).run();
+    await db.prepare("INSERT INTO ion_galaxy_monitor (id, token_hash, expires, state) VALUES (?, ?, ?, ?)")
+      .bind(id, await digest(token), expires, state).run();
     return json({ id, token, expires }, 201);
   }
   if (stop) {
@@ -124,7 +125,10 @@ export async function galaxyDevice(request, db, operation) {
   const now = Date.now();
   if (operation === "status") {
     const device = await db.prepare("SELECT seen FROM ion_galaxy_device WHERE id = 1").first();
-    return json({ registered: !!device, online: !!device?.seen && now - device.seen < 20000 });
+    const session = await db.prepare("SELECT state, reads, market, updated, expires FROM ion_galaxy_monitor ORDER BY expires DESC LIMIT 1").first();
+    return json({ registered: !!device, online: !!device?.seen && now - device.seen < 20000,
+      session: session ? { ...session, market: session.market ? JSON.parse(session.market) : null } : null });
+
   }
   if (operation === "register") {
     const token = hex(crypto.getRandomValues(new Uint8Array(32)));

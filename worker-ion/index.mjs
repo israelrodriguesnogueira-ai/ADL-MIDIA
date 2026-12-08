@@ -4043,7 +4043,13 @@ function loginPage(clientId) {
     async function consultarGalaxy() {
       try {
         const device = await galaxyJson("/api/galaxy/device/status");
-        deviceStatus.textContent = device.online ? "Galaxy online" : "Galaxy offline";
+        const session = device.session;
+        const online = device.online || (session?.updated && session.expires > Date.now() && Date.now() - session.updated < 20000);
+        const market = session?.market;
+        deviceStatus.textContent = (online ? "Galaxy online" : "Galaxy offline")
+          + (session ? " · Leituras válidas: " + session.reads : "")
+          + (market?.asset ? " · " + market.asset : "")
+          + (market?.price ? " · Cotação lida: " + market.price : "");
         registerDevice.disabled = device.online;
       } catch { deviceStatus.textContent = "Estado do Galaxy indisponível"; }
       setTimeout(consultarGalaxy, 5000);
