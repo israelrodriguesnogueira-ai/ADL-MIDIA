@@ -1,0 +1,105 @@
+name: Aion Android
+
+on:
+  workflow_dispatch:
+    inputs:
+      signed_apk:
+        description: Gerar APK com a assinatura permanente do monitor
+        type: boolean
+        default: false
+  push:
+    branches:
+      - 'aion/android-native'
+    paths:
+      - 'android-aion/**'
+      - '.github/workflows/aion-android.yml'
+  pull_request:
+    paths:
+      - 'android-aion/**'
+      - '.github/workflows/aion-android.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: android-aion
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0'
+      # O Client ID público padrão é o mesmo exibido pelo login web do Aion.
+      - name: Validar configuração OAuth antes de gerar APK
+        env:
+          AION_GOOGLE_CLIENT_ID: ${{ vars.AION_GOOGLE_CLIENT_ID || '120283021225-eugt1idpu2vfh4eqa4i3itqkgm7f3ila.apps.googleusercontent.com' }}
+        run: |
+          if [ -z "$AION_GOOGLE_CLIENT_ID" ]; then
+            echo "::error::AION_GOOGLE_CLIENT_ID ausente nas variáveis do repositório. APK com login desativado não será publicado."
+            exit 1
+          fi
+          if ! printf '%s' "$AION_GOOGLE_CLIENT_ID" | grep -Eq '^[0-9]+-[A-Za-z0-9_-]+[.]apps[.]googleusercontent[.]com$'; then
+            echo "::error::AION_GOOGLE_CLIENT_ID não tem formato de Client ID OAuth web."
+            exit 1
+          fi
+      - name: Compilar e verificar
+        env:
+          ORG_GRADLE_PROJECT_AION_GOOGLE_CLIENT_ID: ${{ vars.AION_GOOGLE_CLIENT_ID || '120283021225-eugt1idpu2vfh4eqa4i3itqkgm7f3ila.apps.googleusercontent.com' }}
+        run: gradle :app:assembleDebug :app:lintDebug --no-daemon
+      - name: Compilar APK de distribuição
+        if: github.event_name == 'workflow_dispatch' && inputs.signed_apk && github.ref == 'refs/heads/aion/android-native'
+        env:
+          ORG_GRADLE_PROJECT_AION_GOOGLE_CLIENT_ID: ${{ vars.AION_GOOGLE_CLIENT_ID || '120283021225-eugt1idpu2vfh4eqa4i3itqkgm7f3ila.apps.googleusercontent.com' }}
+        run: gradle :app:assembleRelease --no-daemon
+      - name: Assinar e conferir o certificado permanente
+        if: github.event_name == 'workflow_dispatch' && inputs.signed_apk && github.ref == 'refs/heads/aion/android-native'
+        env:
+          AION_KEYSTORE_BASE64: ${{ secrets.AION_ANDROID_KEYSTORE_BASE64 }}
+          AION_KEYSTORE_PASSWORD: ${{ secrets.AION_ANDROID_KEYSTORE_PASSWORD }}
+          AION_KEY_ALIAS: ${{ vars.AION_ANDROID_KEY_ALIAS }}
+          AION_KEY_PASSWORD: ${{ secrets.AION_ANDROID_KEY_PASSWORD }}
+          AION_CERT_SHA256: ${{ vars.AION_ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          : "${AION_KEYSTORE_BASE64:?Configure o arquivo de assinatura permanente.}"
+          : "${AION_KEYSTORE_PASSWORD:?Configure a senha do arquivo de assinatura.}"
+          : "${AION_KEY_ALIAS:?Configure o alias da chave.}"
+          : "${AION_KEY_PASSWORD:?Configure a senha da chave.}"
+          if [[ ! "$AION_CERT_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo "::error::Configure o SHA-256 do certificado permanente com 64 dígitos hexadecimais."
+            exit 1
+          fi
+          umask 077
+          signing_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$signing_dir"' EXIT
+          printf '%s' "$AION_KEYSTORE_BASE64" | base64 --decode > "$signing_dir/aion.keystore"
+          unset AION_KEYSTORE_BASE64
+          apksigner="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          apk=app/build/outputs/apk/release/Aion-Monitor-Demo.apk
+          "$apksigner" sign --ks "$signing_dir/aion.keystore" --ks-key-alias "$AION_KEY_ALIAS" \
+            --ks-pass env:AION_KEYSTORE_PASSWORD --key-pass env:AION_KEY_PASSWORD \
+            --out "$apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          report="$("$apksigner" verify --print-certs "$apk")"
+          actual="$(awk '/^Signer #1 certificate SHA-256 digest: / { print $NF }' <<< "$report")"
+          if [[ "${actual,,}" != "${AION_CERT_SHA256,,}" ]]; then
+            echo "::error::Certificado diferente do certificado permanente. APK não publicado."
+            exit 1
+          fi
+          sha256sum "$apk" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.signed_apk && github.ref == 'refs/heads/aion/android-native'
+        with:
+          name: aion-monitor-demo
+          path: android-aion/app/build/outputs/apk/release/Aion-Monitor-Demo.apk
+          if-no-files-found: error
