@@ -188,7 +188,7 @@ private fun demoReading(text: Text, width: Int, height: Int): DemoReading {
     }
     val demo = lines.any { line ->
         val box = line.boundingBox ?: return@any false
-        line.confidence >= 0.85f && box.centerY() in (height * 0.20)..(height * 0.27) &&
+        line.confidence >= 0.85f && box.centerY().toDouble() in (height * 0.20)..(height * 0.27) &&
             line.text.trim().lowercase() in setOf("conta demo", "conta de prática", "demo account")
     }
     if (!correctPage || !demo) return DemoReading("ERROR_NOT_DEMO")
@@ -197,8 +197,8 @@ private fun demoReading(text: Text, width: Int, height: Int): DemoReading {
         val box = line.boundingBox ?: return@mapNotNull null
         val label = line.text.trim()
         label.takeIf {
-            line.confidence >= 0.85f && box.centerY() in (height * 0.258)..(height * 0.286) &&
-                box.centerX() in (width * 0.12)..(width * 0.86) &&
+            line.confidence >= 0.85f && box.centerY().toDouble() in (height * 0.258)..(height * 0.286) &&
+                box.centerX().toDouble() in (width * 0.12)..(width * 0.86) &&
                 assetPattern.matches(it) && it.any(Char::isLetter) &&
                 "..." !in it && it.lowercase() !in setOf("blitz", "digital", "forex", "otc")
         }
@@ -207,8 +207,8 @@ private fun demoReading(text: Text, width: Int, height: Int): DemoReading {
     val timerFormat = Regex("""^[0-9]{2}:[0-5][0-9]$""")
     val counter = lines.filter { line ->
         val box = line.boundingBox ?: return@filter false
-        line.confidence >= 0.85f && box.centerX() in (width * 0.60)..(width * 0.78) &&
-            box.centerY() in (height * 0.31)..(height * 0.64) && timerFormat.matches(line.text.trim())
+        line.confidence >= 0.85f && box.centerX().toDouble() in (width * 0.60)..(width * 0.78) &&
+            box.centerY().toDouble() in (height * 0.31)..(height * 0.64) && timerFormat.matches(line.text.trim())
     }.singleOrNull() ?: return DemoReading("ERROR_OCR_TIMER")
     val timer = counter.text.trim().split(":").let { it[0].toInt() * 60 + it[1].toInt() }
     if (timer > 999) return DemoReading("ERROR_OCR_TIMER")
