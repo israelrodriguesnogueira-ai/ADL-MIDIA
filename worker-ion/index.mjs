@@ -1,3 +1,4 @@
+import { authorizeAndroidMonitor, galaxyDevice, monitorGalaxy, monitorGalaxyClient } from "./monitor-galaxy.mjs";
 import { clienteGalaxy, testeGalaxy } from "./teste-galaxy.mjs";
 import { executarMotor, limiteCompartilhado } from "./motores-ia.mjs";
 import { arquivosEmD1 } from "./arquivos-d1.mjs";
@@ -112,6 +113,33 @@ export default {
     const armazenamento = env.ION_VIDEOS_DB ? arquivosEmD1(env.ION_VIDEOS_DB) : undefined;
     if (path === "/aion-galaxy.py" && request.method === "GET") {
       return new Response(clienteGalaxy, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    }
+    if (path === "/aion-monitor.py" && request.method === "GET") {
+      return new Response(monitorGalaxyClient, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+    }
+    const mon = path.match(/^\/api\/galaxy\/monitor(?:\/([0-9a-f-]{36})(\/(sync|stop))?)?$/);
+    const device = path.match(/^\/api\/galaxy\/device\/(status|register|poll|heartbeat)$/);
+    const androidApproval = path.match(/^\/api\/galaxy\/android-approval\/(approve|redeem)$/);
+    if (mon || device || androidApproval) {
+      const run = async () => {
+        try {
+          if (androidApproval) return await authorizeAndroidMonitor(request, env.ION_VIDEOS_DB, androidApproval[1]);
+          return device ? await galaxyDevice(request, env.ION_VIDEOS_DB, device[1])
+            : await monitorGalaxy(request, env.ION_VIDEOS_DB, { id: mon[1], sync: mon[3] === "sync", stop: mon[3] === "stop" });
+        }
+        catch { return Response.json({ erro: "Monitor do Galaxy indisponível." }, { status: 502 }); }
+      };
+      if (androidApproval?.[1] === "redeem" || mon?.[3] === "sync" || ["poll", "heartbeat"].includes(device?.[1])) return run();
+      const ownerEmail = env.ION_OWNER_EMAIL?.trim().toLowerCase();
+      const audience = env.ION_GOOGLE_CLIENT_ID?.trim();
+      if (!ownerEmail || !audience) return new Response("Acesso indisponível.", { status: 503 });
+      return protectOwnerRoute({
+        owner: { issuer: GOOGLE_ISSUER, subject: ownerEmail },
+        verifySession: () => verifyGoogleIdentity(request, audience),
+        audit: ({ actor, ...event }) => console.warn(JSON.stringify(event)),
+        action: "monitor_galaxy",
+        resource: "ion",
+      }, run)(request);
     }
     const galaxy = path.match(/^\/api\/galaxy\/teste(?:\/([0-9a-f-]{36})(\/aparelho)?)?$/);
     if (galaxy) {
@@ -3978,6 +4006,28 @@ function loginPage(clientId) {
       if (!resposta.ok) throw new Error(dados.erro || "Falha ao consultar o teste do Galaxy.");
       return dados;
     }
+    const androidChallenge = new URLSearchParams(location.search).get("android_demo");
+    if (androidChallenge && /^[0-9a-f]{64}$/.test(androidChallenge)) {
+      const consent = document.createElement("button");
+      consent.type = "button";
+      consent.textContent = "Autorizar monitor demo do Galaxy";
+      const status = document.createElement("p");
+      document.getElementById("painel").prepend(consent, status);
+      consent.onclick = async () => {
+        consent.disabled = true;
+        try {
+          const response = await fetch("/api/galaxy/android-approval/approve", {
+            method: "POST", headers: { ...galaxyHeaders, "X-Aion-Android": androidChallenge }, cache: "no-store"
+          });
+          if (!response.ok) throw new Error("A autorização não foi concluída. Entre de novo no AION.");
+          status.textContent = "Monitor autorizado. Volte ao app AION no Galaxy.";
+          history.replaceState(null, "", location.pathname);
+        } catch (error) {
+          status.textContent = error.message;
+          consent.disabled = false;
+        }
+      };
+    }
     testeGalaxyBotao.onclick = async () => {
       testeGalaxyBotao.disabled = true;
       testeGalaxyStatus.textContent = "Criando teste…";
@@ -4003,6 +4053,122 @@ function loginPage(clientId) {
         testeGalaxyStatus.replaceChildren("Execute no Termux do Galaxy e informe o código temporário quando solicitado.", comando, codigo, verificar, resultado);
       } catch (erro) { testeGalaxyStatus.textContent = erro.message; }
       finally { testeGalaxyBotao.disabled = false; }
+    };
+    const iniciarMonitor = document.createElement("button");
+    iniciarMonitor.type = "button";
+    iniciarMonitor.textContent = "Monitorar IQ Option (demo)";
+    const monitorStatus = document.createElement("div");
+    const deviceStatus = document.createElement("p");
+    const registerDevice = document.createElement("button");
+    registerDevice.type = "button";
+    registerDevice.textContent = "Ativar cliente Galaxy";
+    const setupDevice = document.createElement("div");
+    document.getElementById("painel").append(deviceStatus, registerDevice, setupDevice, iniciarMonitor, monitorStatus);
+    async function consultarGalaxy() {
+      try {
+        const device = await galaxyJson("/api/galaxy/device/status");
+        const session = device.session;
+        const online = device.online || (session?.updated && session.expires > Date.now() && Date.now() - session.updated < 20000);
+        const market = session?.market;
+        deviceStatus.textContent = (online ? "Galaxy online" : "Galaxy offline")
+          + (session ? " · Leituras válidas: " + session.reads : "")
+          + (market?.asset ? " · " + market.asset : "")
+          + (market?.price ? " · Cotação lida: " + market.price : "");
+        registerDevice.disabled = device.online;
+      } catch { deviceStatus.textContent = "Estado do Galaxy indisponível"; }
+      setTimeout(consultarGalaxy, 5000);
+    }
+    registerDevice.onclick = async () => {
+      registerDevice.disabled = true;
+      try {
+        const device = await galaxyJson("/api/galaxy/device/register", "POST");
+        const command = document.createElement("button");
+        command.type = "button";
+        command.textContent = "Copiar instalação";
+        const install = 'termux-wake-lock && curl -fsS --max-time 20 "' + location.origin
+          + '/aion-monitor.py" -o "$HOME/aion-monitor.py" && python "$HOME/aion-monitor.py" "'
+          + location.origin + '" resident "$HOME/aion-rois.json" --resident';
+        const key = document.createElement("button");
+        key.type = "button";
+        key.textContent = "Copiar chave do Galaxy";
+        command.onclick = () => navigator.clipboard.writeText(install);
+        key.onclick = () => navigator.clipboard.writeText(device.token);
+        setupDevice.replaceChildren(command, key);
+      } catch (error) {
+        setupDevice.textContent = error.message;
+      } finally {
+        registerDevice.disabled = false;
+      }
+    };
+    consultarGalaxy();
+    iniciarMonitor.onclick = async () => {
+      iniciarMonitor.disabled = true;
+      try {
+        const monitor = await galaxyJson("/api/galaxy/monitor", "POST");
+        const caminho = "/api/galaxy/monitor/" + monitor.id;
+        const instrucao = document.createElement("p");
+        instrucao.textContent = "Salve os três recortes calibrados no Galaxy em aion-rois.json na pasta do Termux.";
+        const comando = 'curl -fsS --max-time 20 "' + location.origin + '/aion-monitor.py?build=20261207-stake" -o aion-monitor.py && python aion-monitor.py "' + location.origin + '" ' + monitor.id + ' aion-rois.json';
+        const campo = document.createElement("textarea");
+        campo.readOnly = true;
+        campo.value = comando;
+        campo.setAttribute("aria-label", "Comando do monitor");
+        const copiar = document.createElement("button");
+        copiar.type = "button";
+        copiar.textContent = "Copiar comando";
+        copiar.onclick = () => navigator.clipboard.writeText(comando).catch(() => { campo.focus(); campo.select(); });
+        const token = document.createElement("input");
+        token.readOnly = true;
+        token.value = monitor.token;
+        token.setAttribute("aria-label", "Código temporário do monitor");
+        const copiarToken = document.createElement("button");
+        copiarToken.type = "button";
+        copiarToken.textContent = "Copiar código";
+        copiarToken.onclick = () => navigator.clipboard.writeText(monitor.token).catch(() => { token.focus(); token.select(); });
+        const parar = document.createElement("button");
+        parar.type = "button";
+        parar.textContent = "Parar monitor";
+        const leitura = document.createElement("p");
+        const nomes = {
+          IDLE: "Aguardando cliente no Termux", OPENING: "Abrindo o Chrome", MONITORING: "Monitorando",
+          ERROR_ADB: "ADB desconectado", ERROR_OPENING: "Falha ao abrir o Chrome",
+          ERROR_OCR_UNCERTAIN: "Leitura incerta", ERROR_NOT_DEMO: "Conta demo não identificada",
+          STOPPED: "Monitor encerrado"
+        };
+        let timer;
+        async function consultarMonitor() {
+          try {
+            const status = await galaxyJson(caminho);
+            if (status.stopped || status.expires <= Date.now()) {
+              const fim = status.stopped ? "Monitor encerrado." : "Sessão vencida.";
+              const ultima = status.state === "OPENING" && status.reads === 0
+                ? "O cliente solicitou a abertura do Chrome e não enviou outra atualização."
+                : status.state === "STOPPED" ? "" : (nomes[status.state] || "");
+              leitura.textContent = fim + " Leituras válidas: " + status.reads + (ultima ? " · " + ultima : "");
+              parar.disabled = true;
+              iniciarMonitor.disabled = false;
+              token.value = "";
+              return;
+            }
+            leitura.textContent = status.market
+              ? status.market.asset + " · " + status.market.timer_sec + " s · DEMO · Leituras válidas: " + status.reads + (status.market.stake == null ? "" : " · Valor exibido: " + status.market.stake) + (status.market.price == null ? "" : " · Cotação lida: " + status.market.price)
+              : (nomes[status.state] || "Aguardando leitura") + " · Leituras válidas: " + status.reads;
+          } catch (erro) { leitura.textContent = erro.message; }
+          timer = setTimeout(consultarMonitor, 2000);
+        }
+        parar.onclick = async () => {
+          try {
+            await galaxyJson(caminho + "/stop", "POST");
+            clearTimeout(timer);
+            await consultarMonitor();
+          } catch (erro) { leitura.textContent = erro.message; }
+        };
+        monitorStatus.replaceChildren(instrucao, campo, copiar, token, copiarToken, parar, leitura);
+        await consultarMonitor();
+      } catch (erro) {
+        monitorStatus.textContent = erro.message;
+        iniciarMonitor.disabled = false;
+      }
     };
     const importacao = document.createElement("label");
     importacao.className = "ion-arquivo-privado";
