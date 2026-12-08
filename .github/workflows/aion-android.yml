@@ -1,0 +1,21 @@
+name: Aion Android
+
+on:
+  workflow_dispatch:
+    inputs:
+      signed_apk:
+        description: Gerar APK com a assinatura permanente do monitor
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  select-android-branch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Orientar seleção da branch Android
+        run: |
+          echo "::error::Selecione a branch aion/android-native para compilar o monitor."
+          exit 1
