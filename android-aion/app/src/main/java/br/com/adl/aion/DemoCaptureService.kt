@@ -14,6 +14,7 @@ import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -21,6 +22,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.util.Log
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
@@ -31,11 +33,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.IOException
+import java.util.concurrent.ExecutionException
 
 internal class DemoCaptureService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -44,6 +49,7 @@ internal class DemoCaptureService : Service() {
     private var display: VirtualDisplay? = null
     private var frames: ImageReader? = null
     private var running = false
+    private val frameReady = Channel<Unit>(Channel.CONFLATED)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -82,6 +88,7 @@ internal class DemoCaptureService : Service() {
             require(width > 0 && height > 0 && density > 0)
             val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
             frames = reader
+            reader.setOnImageAvailableListener({ frameReady.trySend(Unit) }, Handler(Looper.getMainLooper()))
             display = capture.createVirtualDisplay("AION demo", width, height, density,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.surface, null, null)
             running = true
@@ -100,9 +107,9 @@ internal class DemoCaptureService : Service() {
             for (sequence in 1..120) {
                 delay(1_000)
                 if (!scope.isActive || System.currentTimeMillis() >= ticket.expires) break
-                val image = reader.acquireLatestImage()
+                val image = awaitFrame(reader)
                 val reading = if (image == null) {
-                    DemoReading("ERROR_OCR_UNCERTAIN")
+                    DemoReading("ERROR_SCREEN_TOOL")
                 } else {
                     val bitmap = image.use {
                         val plane = it.planes[0]
@@ -117,7 +124,8 @@ internal class DemoCaptureService : Service() {
                     try {
                         val text = Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0)))
                         demoReading(text, bitmap.width, bitmap.height)
-                    } catch (_: java.util.concurrent.ExecutionException) {
+                    } catch (error: ExecutionException) {
+                        Log.w("AionDemoCapture", "OCR failed for the captured frame", error.cause ?: error)
                         DemoReading("ERROR_OCR_UNCERTAIN")
                     } finally {
                         bitmap.recycle()
@@ -145,6 +153,14 @@ internal class DemoCaptureService : Service() {
         }
     }
 
+    private suspend fun awaitFrame(reader: ImageReader): Image? {
+        reader.acquireLatestImage()?.let { return it }
+        frameReady.tryReceive()
+        reader.acquireLatestImage()?.let { return it }
+        withTimeoutOrNull(1_500) { frameReady.receive() } ?: return null
+        return reader.acquireLatestImage()
+    }
+
     private fun updateNotification(manager: NotificationManager, text: String) {
         if (Build.VERSION.SDK_INT < 33 ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -168,6 +184,7 @@ internal class DemoCaptureService : Service() {
     override fun onDestroy() {
         scope.cancel()
         display?.release()
+        frames?.setOnImageAvailableListener(null, null)
         frames?.close()
         projection?.stop()
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -186,6 +203,7 @@ private data class DemoReading(val state: String, val asset: String? = null, val
         "ERROR_NOT_DEMO", "ERROR_OCR_MODE" -> "Conta demo ainda não identificada"
         "ERROR_CHROME_BACKGROUND" -> "Página da IQ Option ainda não identificada"
         "ERROR_SCREEN_RATIO" -> "Use o Galaxy na vertical"
+        "ERROR_SCREEN_TOOL" -> "Aguardando imagem da captura do Android"
         else -> "Aguardando uma leitura reconhecível do gráfico"
     }
 
