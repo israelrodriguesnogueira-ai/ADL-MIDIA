@@ -1,5 +1,6 @@
 package br.com.adl.aion
 
+import android.Manifest
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
@@ -7,6 +8,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
@@ -15,6 +17,7 @@ import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -117,9 +120,9 @@ internal class DemoCaptureService : Service() {
                 try {
                     val response = api.syncNativeDemo(ticket, reading.payload(sequence))
                     if (response.optString("action") == "STOP") break
-                    manager.notify(NOTIFICATION, notification(reading.status))
+                    updateNotification(manager, reading.status)
                 } catch (_: IOException) {
-                    manager.notify(NOTIFICATION, notification("Aguardando reconexão com o AION"))
+                    updateNotification(manager, "Aguardando reconexão com o AION")
                     delay(2_000)
                 }
             }
@@ -133,6 +136,14 @@ internal class DemoCaptureService : Service() {
         } finally {
             recognizer.close()
             stopSelf()
+        }
+    }
+
+    private fun updateNotification(manager: NotificationManager, text: String) {
+        if (Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        ) {
+            manager.notify(NOTIFICATION, notification(text))
         }
     }
 
