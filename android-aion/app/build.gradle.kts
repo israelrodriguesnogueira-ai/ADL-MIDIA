@@ -14,11 +14,11 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "br.com.adl.aion.demo"
+        applicationId = "br.com.adl.aion.demomonitor"
         minSdk = 29
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.2.1"
+        versionCode = 4
+        versionName = "0.2.2"
         buildConfigField("String", "GOOGLE_CLIENT_ID", "\"$serverClientId\"")
     }
 

@@ -183,7 +183,8 @@ internal class DemoCaptureService : Service() {
 
 private data class DemoReading(val state: String, val asset: String? = null, val timer: Int? = null, val price: String? = null, val confidence: Float? = null) {
     val status get() = if (asset != null) asset + if (price != null) " · " + price else " · lendo cotação" else when (state) {
-        "ERROR_NOT_DEMO" -> "Abra a Conta demo da IQ Option"
+        "ERROR_NOT_DEMO", "ERROR_OCR_MODE" -> "Conta demo ainda não identificada"
+        "ERROR_CHROME_BACKGROUND" -> "Página da IQ Option ainda não identificada"
         "ERROR_SCREEN_RATIO" -> "Use o Galaxy na vertical"
         else -> "Aguardando uma leitura reconhecível do gráfico"
     }
@@ -198,34 +199,51 @@ private data class DemoReading(val state: String, val asset: String? = null, val
 private fun demoReading(text: Text, width: Int, height: Int): DemoReading {
     if (width.toDouble() / height !in 0.42..0.48) return DemoReading("ERROR_SCREEN_RATIO")
     val lines = text.textBlocks.flatMap { it.lines }
-    val host = Regex("""^(?:https?://)?(?:www\.)?iqoption\.com(?:/.*)?$""", RegexOption.IGNORE_CASE)
+    val host = Regex("""^(?:https?://)?(?:www\.)?iqoption\.com(?:/[^\s]*)?""", RegexOption.IGNORE_CASE)
     val correctPage = lines.any { line ->
         val box = line.boundingBox ?: return@any false
-        box.centerY() < height * 0.12 && line.confidence >= 0.85f && host.matches(line.text.trim())
+        val address = line.text.trim().replace(Regex("""\s*([./])\s*"""), "$1")
+        val matched = host.find(address) ?: return@any false
+        val remainder = address.drop(matched.value.length)
+        box.centerY() < height * 0.17 && line.confidence >= 0.85f &&
+            (remainder.isBlank() || remainder.first().isWhitespace())
     }
-    val demo = lines.any { line ->
-        val box = line.boundingBox ?: return@any false
-        line.confidence >= 0.85f && box.centerY().toDouble() in (height * 0.20)..(height * 0.27) &&
-            line.text.trim().lowercase() in setOf("conta demo", "conta de prática", "demo account")
+    if (!correctPage) return DemoReading("ERROR_CHROME_BACKGROUND")
+    val demoNames = setOf("conta demo", "conta de prática", "demo account")
+    val realNames = setOf("conta real", "conta ao vivo", "real account", "live account")
+    val accountLabels = lines.mapNotNull { line ->
+        val box = line.boundingBox ?: return@mapNotNull null
+        if (box.centerY().toDouble() !in (height * 0.16)..(height * 0.43)) return@mapNotNull null
+        if (box.centerX().toDouble() !in (width * 0.24)..(width * 0.76)) return@mapNotNull null
+        val name = line.text.trim().lowercase().replace(Regex("""\s+"""), " ").trimEnd(' ', '⌄', '▼', '˅', '∨')
+        if (name in realNames || (name in demoNames && line.confidence >= 0.85f)) name to box else null
     }
-    if (!correctPage || !demo) return DemoReading("ERROR_NOT_DEMO")
+    if (accountLabels.any { it.first in realNames }) return DemoReading("ERROR_NOT_DEMO")
+    val demo = accountLabels.singleOrNull() ?: return DemoReading("ERROR_OCR_MODE")
     val assetPattern = Regex("""^[\p{L}\p{M}\p{N} .+&'()/_-]{2,64}$""")
+    val assetTop = demo.second.bottom
+    val assetBottom = assetTop + height * 0.065
     val asset = lines.mapNotNull { line ->
         val box = line.boundingBox ?: return@mapNotNull null
         val label = line.text.trim()
+        val type = label.lowercase()
         label.takeIf {
-            line.confidence >= 0.85f && box.centerY().toDouble() in (height * 0.258)..(height * 0.286) &&
+            line.confidence >= 0.85f && box.centerY() > assetTop && box.centerY() <= assetBottom &&
                 box.centerX().toDouble() in (width * 0.12)..(width * 0.86) &&
                 assetPattern.matches(it) && it.any(Char::isLetter) &&
-                "..." !in it && it.lowercase() !in setOf("blitz", "digital", "forex", "otc")
-        }
-            ?.let { it to line.confidence }
-    }.distinctBy { it.first }.singleOrNull() ?: return DemoReading("ERROR_OCR_ASSET")
+                "..." !in it && !type.startsWith("cfd") &&
+                type !in setOf("blitz", "digital", "forex", "otc", "opções")
+        }?.let { Triple(it, line.confidence, box.centerY()) }
+    }.groupBy { it.first }.values.map { group -> group.maxBy { it.second } }
+        .sortedBy { it.third }.let { candidates ->
+            val first = candidates.firstOrNull()
+            if (first != null && candidates.drop(1).none { it.third - first.third < height * 0.012 }) first else null
+        } ?: return DemoReading("ERROR_OCR_ASSET")
     val timerFormat = Regex("""^[0-9]{2}:[0-5][0-9]$""")
     val counter = lines.filter { line ->
         val box = line.boundingBox ?: return@filter false
         line.confidence >= 0.85f && box.centerX().toDouble() in (width * 0.60)..(width * 0.78) &&
-            box.centerY().toDouble() in (height * 0.31)..(height * 0.64) && timerFormat.matches(line.text.trim())
+            box.centerY() > asset.third && box.centerY() < height * 0.72 && timerFormat.matches(line.text.trim())
     }.singleOrNull() ?: return DemoReading("ERROR_OCR_TIMER")
     val timer = counter.text.trim().split(":").let { it[0].toInt() * 60 + it[1].toInt() }
     if (timer > 999) return DemoReading("ERROR_OCR_TIMER")
