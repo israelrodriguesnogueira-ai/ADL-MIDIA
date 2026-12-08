@@ -4121,7 +4121,7 @@ function loginPage(clientId) {
               return;
             }
             leitura.textContent = status.market
-              ? status.market.asset + " · " + status.market.timer_sec + " s · DEMO · Leituras válidas: " + status.reads + (status.market.stake == null ? "" : " · Valor exibido: " + status.market.stake)
+              ? status.market.asset + " · " + status.market.timer_sec + " s · DEMO · Leituras válidas: " + status.reads + (status.market.stake == null ? "" : " · Valor exibido: " + status.market.stake) + (status.market.price == null ? "" : " · Cotação lida: " + status.market.price)
               : (nomes[status.state] || "Aguardando leitura") + " · Leituras válidas: " + status.reads;
           } catch (erro) { leitura.textContent = erro.message; }
           timer = setTimeout(consultarMonitor, 2000);
