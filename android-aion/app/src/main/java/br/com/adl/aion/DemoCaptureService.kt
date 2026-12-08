@@ -1,0 +1,225 @@
+package br.com.adl.aion
+
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.io.IOException
+
+internal class DemoCaptureService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val api = AionApi()
+    private var projection: MediaProjection? = null
+    private var display: VirtualDisplay? = null
+    private var frames: ImageReader? = null
+    private var running = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    @Suppress("DEPRECATION")
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (running) return START_NOT_STICKY
+        val consent = intent?.getParcelableExtra<Intent>("consent")
+        val owner = intent?.getStringExtra("owner")
+        if (consent == null || owner.isNullOrBlank() || intent == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        try {
+            val manager = getSystemService(NotificationManager::class.java)!!
+            manager.createNotificationChannel(NotificationChannel(CHANNEL, "Monitor demo AION", NotificationManager.IMPORTANCE_LOW))
+            startForeground(NOTIFICATION, notification("Preparando captura da Conta demo"), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+            val capture = getSystemService(MediaProjectionManager::class.java)!!
+                .getMediaProjection(Activity.RESULT_OK, consent) ?: error("Captura indisponível.")
+            projection = capture
+            capture.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() { stopSelf() }
+            }, Handler(Looper.getMainLooper()))
+            val width = intent.getIntExtra("width", 0)
+            val height = intent.getIntExtra("height", 0)
+            val density = intent.getIntExtra("density", 0)
+            require(width > 0 && height > 0 && density > 0)
+            val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+            frames = reader
+            display = capture.createVirtualDisplay("AION demo", width, height, density,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.surface, null, null)
+            running = true
+            scope.launch { monitor(owner, reader, manager) }
+        } catch (_: Exception) {
+            android.widget.Toast.makeText(this, "Não foi possível iniciar a captura do AION.", android.widget.Toast.LENGTH_LONG).show()
+            stopSelf()
+        }
+        return START_NOT_STICKY
+    }
+
+    private suspend fun monitor(owner: String, reader: ImageReader, manager: NotificationManager) {
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        try {
+            val ticket = api.startNativeDemo(owner)
+            for (sequence in 1..120) {
+                delay(1_000)
+                if (!scope.isActive || System.currentTimeMillis() >= ticket.expires) break
+                val image = reader.acquireLatestImage()
+                val reading = if (image == null) {
+                    DemoReading("ERROR_OCR_UNCERTAIN")
+                } else {
+                    val bitmap = image.use {
+                        val plane = it.planes[0]
+                        val padded = Bitmap.createBitmap(plane.rowStride / plane.pixelStride, it.height, Bitmap.Config.ARGB_8888)
+                        try {
+                            padded.copyPixelsFromBuffer(plane.buffer)
+                            Bitmap.createBitmap(padded, 0, 0, it.width, it.height)
+                        } finally {
+                            if (plane.rowStride / plane.pixelStride != it.width) padded.recycle()
+                        }
+                    }
+                    try {
+                        val text = Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0)))
+                        demoReading(text, bitmap.width, bitmap.height)
+                    } catch (_: java.util.concurrent.ExecutionException) {
+                        DemoReading("ERROR_OCR_UNCERTAIN")
+                    } finally {
+                        bitmap.recycle()
+                    }
+                }
+                try {
+                    val response = api.syncNativeDemo(ticket, reading.payload(sequence))
+                    if (response.optString("action") == "STOP") break
+                    manager.notify(NOTIFICATION, notification(reading.status))
+                } catch (_: IOException) {
+                    manager.notify(NOTIFICATION, notification("Aguardando reconexão com o AION"))
+                    delay(2_000)
+                }
+            }
+            try { api.syncNativeDemo(ticket, DemoReading("STOPPED").payload(121)) } catch (_: IOException) { }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            Handler(Looper.getMainLooper()).post {
+                android.widget.Toast.makeText(this, "A sessão demo do AION foi interrompida.", android.widget.Toast.LENGTH_LONG).show()
+            }
+        } finally {
+            recognizer.close()
+            stopSelf()
+        }
+    }
+
+    private fun notification(text: String): Notification {
+        val stop = PendingIntent.getService(this, 1, Intent(this, DemoCaptureService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setContentTitle("AION · Monitor demo")
+            .setContentText(text)
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "Parar captura", stop).build())
+            .build()
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        display?.release()
+        frames?.close()
+        projection?.stop()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val CHANNEL = "aion_demo"
+        private const val NOTIFICATION = 320
+        private const val ACTION_STOP = "br.com.adl.aion.STOP_DEMO_CAPTURE"
+    }
+}
+
+private data class DemoReading(val state: String, val asset: String? = null, val timer: Int? = null, val price: String? = null, val confidence: Float? = null) {
+    val status get() = if (asset != null) asset + if (price != null) " · " + price else " · lendo cotação" else when (state) {
+        "ERROR_NOT_DEMO" -> "Abra a Conta demo da IQ Option"
+        "ERROR_SCREEN_RATIO" -> "Use o Galaxy na vertical"
+        else -> "Aguardando uma leitura reconhecível do gráfico"
+    }
+
+    fun payload(seq: Int) = JSONObject().put("state", state).put("seq", seq).apply {
+        if (asset != null && timer != null && price != null && confidence != null) put("market", JSONObject().put("asset", asset)
+            .put("account_mode", "DEMO").put("timer_sec", timer).put("confidence", confidence.toDouble())
+            .put("price", price))
+    }
+}
+
+private fun demoReading(text: Text, width: Int, height: Int): DemoReading {
+    if (width.toDouble() / height !in 0.42..0.48) return DemoReading("ERROR_SCREEN_RATIO")
+    val lines = text.textBlocks.flatMap { it.lines }
+    val host = Regex("""^(?:https?://)?(?:www\.)?iqoption\.com(?:/.*)?$""", RegexOption.IGNORE_CASE)
+    val correctPage = lines.any { line ->
+        val box = line.boundingBox ?: return@any false
+        box.centerY() < height * 0.12 && line.confidence >= 0.85f && host.matches(line.text.trim())
+    }
+    val demo = lines.any { line ->
+        val box = line.boundingBox ?: return@any false
+        line.confidence >= 0.85f && box.centerY() in (height * 0.20)..(height * 0.27) &&
+            line.text.trim().lowercase() in setOf("conta demo", "conta de prática", "demo account")
+    }
+    if (!correctPage || !demo) return DemoReading("ERROR_NOT_DEMO")
+    val assetPattern = Regex("""^[\p{L}\p{M}\p{N} .+&'()/_-]{2,64}$""")
+    val asset = lines.mapNotNull { line ->
+        val box = line.boundingBox ?: return@mapNotNull null
+        val label = line.text.trim()
+        label.takeIf {
+            line.confidence >= 0.85f && box.centerY() in (height * 0.258)..(height * 0.286) &&
+                box.centerX() in (width * 0.12)..(width * 0.86) &&
+                assetPattern.matches(it) && it.any(Char::isLetter) &&
+                "..." !in it && it.lowercase() !in setOf("blitz", "digital", "forex", "otc")
+        }
+            ?.let { it to line.confidence }
+    }.distinctBy { it.first }.singleOrNull() ?: return DemoReading("ERROR_OCR_ASSET")
+    val timerFormat = Regex("""^[0-9]{2}:[0-5][0-9]$""")
+    val counter = lines.filter { line ->
+        val box = line.boundingBox ?: return@filter false
+        line.confidence >= 0.85f && box.centerX() in (width * 0.60)..(width * 0.78) &&
+            box.centerY() in (height * 0.31)..(height * 0.64) && timerFormat.matches(line.text.trim())
+    }.singleOrNull() ?: return DemoReading("ERROR_OCR_TIMER")
+    val timer = counter.text.trim().split(":").let { it[0].toInt() * 60 + it[1].toInt() }
+    if (timer > 999) return DemoReading("ERROR_OCR_TIMER")
+    val centerY = counter.boundingBox!!.centerY()
+    val priceFormat = Regex("""^(?:[0-9]{1,12}|[0-9]{1,3}(?:,[0-9]{3})+)\.[0-9]{2,10}$""")
+    val price = lines.mapNotNull { line ->
+        val box = line.boundingBox ?: return@mapNotNull null
+        val value = line.text.filterNot(Char::isWhitespace)
+        value.takeIf { line.confidence >= 0.85f && box.centerX() >= width * 0.85 && kotlin.math.abs(box.centerY() - centerY) <= height * 0.008 &&
+            priceFormat.matches(it) }?.replace(",", "")?.takeIf { (it.toDoubleOrNull() ?: 0.0) > 0 }
+            ?.let { it to line.confidence }
+    }.distinctBy { it.first }.singleOrNull() ?: return DemoReading("ERROR_OCR_PRICE")
+    return DemoReading("MONITORING", asset.first, timer, price.first, minOf(asset.second, counter.confidence, price.second))
+}

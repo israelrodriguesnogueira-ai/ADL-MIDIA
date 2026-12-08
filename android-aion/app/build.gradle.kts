@@ -17,8 +17,8 @@ android {
         applicationId = "br.com.adl.aion"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         buildConfigField("String", "GOOGLE_CLIENT_ID", "\"$serverClientId\"")
     }
 
@@ -44,4 +44,5 @@ dependencies {
     implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 }

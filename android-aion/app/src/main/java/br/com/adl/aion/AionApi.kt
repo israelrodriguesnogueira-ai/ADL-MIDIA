@@ -10,7 +10,17 @@ import javax.net.ssl.HttpsURLConnection
 
 internal data class Message(val role: String, val text: String)
 
+internal data class DemoTicket(val id: String, val token: String, val expires: Long)
+
 internal class AionApi {
+    suspend fun startNativeDemo(owner: String): DemoTicket {
+        val session = request("/api/galaxy/monitor?client=android", owner, JSONObject(), demo = true)
+        return DemoTicket(session.getString("id"), session.getString("token"), session.getLong("expires"))
+    }
+
+    suspend fun syncNativeDemo(ticket: DemoTicket, reading: JSONObject): JSONObject =
+        request("/api/galaxy/monitor/" + ticket.id + "/sync", ticket.token, reading, demo = true)
+
     suspend fun verifyOwner(token: String) {
         val response = request("/verificar-acesso", token)
         if (response.optString("acesso") != "proprietario") {
@@ -28,15 +38,16 @@ internal class AionApi {
             ?: throw IOException("O Aion não retornou uma resposta de texto.")
     }
 
-    private suspend fun request(path: String, token: String, body: JSONObject? = null): JSONObject =
+    private suspend fun request(path: String, token: String, body: JSONObject? = null, demo: Boolean = false): JSONObject =
         withContext(Dispatchers.IO) {
             val connection =
-                URL("https://ion-validacao.israelrodriguesnogueira.workers.dev$path")
+                URL((if (demo) "https://aion-galaxy-homologacao.israelrodriguesnogueira.workers.dev"
+                    else "https://ion-validacao.israelrodriguesnogueira.workers.dev") + path)
                     .openConnection() as HttpsURLConnection
             try {
                 connection.instanceFollowRedirects = false
                 connection.connectTimeout = 12_000
-                connection.readTimeout = 45_000
+                connection.readTimeout = if (demo) 10_000 else 45_000
                 connection.setRequestProperty("Accept", "application/json")
                 connection.setRequestProperty("Authorization", "Bearer $token")
                 if (body != null) {

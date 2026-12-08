@@ -1,6 +1,13 @@
 package br.com.adl.aion
 
+import android.app.Activity
+import android.content.Intent
+import android.media.projection.MediaProjectionConfig
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -43,12 +50,42 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val model: AionViewModel by viewModels()
 
+    private val captureConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val consent = result.data
+        val owner = model.ownerIdentity()
+        if (result.resultCode == Activity.RESULT_OK && consent != null && owner != null) {
+            @Suppress("DEPRECATION")
+            val metrics = android.util.DisplayMetrics().also { windowManager.defaultDisplay.getRealMetrics(it) }
+            val service = Intent(this, DemoCaptureService::class.java)
+                .putExtra("consent", consent)
+                .putExtra("owner", owner)
+                .putExtra("width", metrics.widthPixels)
+                .putExtra("height", metrics.heightPixels)
+                .putExtra("density", metrics.densityDpi)
+            startForegroundService(service)
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://iqoption.com/"))
+                    .setPackage("com.android.chrome"))
+            } catch (_: android.content.ActivityNotFoundException) {
+                android.widget.Toast.makeText(this, "Abra a IQ Option na Conta demo.", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun startDemoCapture() {
+        val manager = getSystemService(MediaProjectionManager::class.java)!!
+        val request = if (Build.VERSION.SDK_INT >= 34) {
+            manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+        } else manager.createScreenCaptureIntent()
+        captureConsent.launch(request)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             MaterialTheme {
-                AionScreen(model) { model.signIn(this) }
+                AionScreen(model, { model.signIn(this) }, ::startDemoCapture) { stopService(Intent(this, DemoCaptureService::class.java)) }
             }
         }
     }
@@ -66,6 +103,8 @@ internal class AionViewModel : ViewModel() {
     var messages by mutableStateOf(emptyList<Message>())
         private set
     var draft by mutableStateOf("")
+
+    fun ownerIdentity(): String? = token
 
     fun signIn(activity: ComponentActivity) {
         if (busy) return
@@ -144,7 +183,7 @@ internal class AionViewModel : ViewModel() {
 }
 
 @Composable
-private fun AionScreen(model: AionViewModel, signIn: () -> Unit) {
+private fun AionScreen(model: AionViewModel, signIn: () -> Unit, startDemo: () -> Unit, stopDemo: () -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val conversation = rememberLazyListState()
     LaunchedEffect(model.messages.size) {
@@ -158,10 +197,14 @@ private fun AionScreen(model: AionViewModel, signIn: () -> Unit) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Aion", style = MaterialTheme.typography.headlineMedium)
                 if (model.authenticated) {
-                    TextButton(onClick = model::signOut, enabled = !model.busy) { Text("Sair") }
+                    TextButton(onClick = { stopDemo(); model.signOut() }, enabled = !model.busy) { Text("Sair") }
                 }
             }
             if (model.authenticated) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Button(onClick = startDemo) { Text("Monitorar Conta demo") }
+                    TextButton(onClick = stopDemo) { Text("Parar monitor") }
+                }
                 LazyColumn(
                     state = conversation,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
