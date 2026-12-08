@@ -1,4 +1,4 @@
-import { galaxyDevice, monitorGalaxy, monitorGalaxyClient } from "./monitor-galaxy.mjs";
+import { authorizeAndroidMonitor, galaxyDevice, monitorGalaxy, monitorGalaxyClient } from "./monitor-galaxy.mjs";
 import { clienteGalaxy, testeGalaxy } from "./teste-galaxy.mjs";
 import { executarMotor, limiteCompartilhado } from "./motores-ia.mjs";
 import { arquivosEmD1 } from "./arquivos-d1.mjs";
@@ -119,15 +119,17 @@ export default {
     }
     const mon = path.match(/^\/api\/galaxy\/monitor(?:\/([0-9a-f-]{36})(\/(sync|stop))?)?$/);
     const device = path.match(/^\/api\/galaxy\/device\/(status|register|poll|heartbeat)$/);
-    if (mon || device) {
+    const androidApproval = path.match(/^\/api\/galaxy\/android-approval\/(approve|redeem)$/);
+    if (mon || device || androidApproval) {
       const run = async () => {
         try {
+          if (androidApproval) return await authorizeAndroidMonitor(request, env.ION_VIDEOS_DB, androidApproval[1]);
           return device ? await galaxyDevice(request, env.ION_VIDEOS_DB, device[1])
             : await monitorGalaxy(request, env.ION_VIDEOS_DB, { id: mon[1], sync: mon[3] === "sync", stop: mon[3] === "stop" });
         }
         catch { return Response.json({ erro: "Monitor do Galaxy indisponível." }, { status: 502 }); }
       };
-      if (mon?.[3] === "sync" || ["poll", "heartbeat"].includes(device?.[1])) return run();
+      if (androidApproval?.[1] === "redeem" || mon?.[3] === "sync" || ["poll", "heartbeat"].includes(device?.[1])) return run();
       const ownerEmail = env.ION_OWNER_EMAIL?.trim().toLowerCase();
       const audience = env.ION_GOOGLE_CLIENT_ID?.trim();
       if (!ownerEmail || !audience) return new Response("Acesso indisponível.", { status: 503 });
@@ -4003,6 +4005,28 @@ function loginPage(clientId) {
       const dados = await resposta.json();
       if (!resposta.ok) throw new Error(dados.erro || "Falha ao consultar o teste do Galaxy.");
       return dados;
+    }
+    const androidChallenge = new URLSearchParams(location.search).get("android_demo");
+    if (androidChallenge && /^[0-9a-f]{64}$/.test(androidChallenge)) {
+      const consent = document.createElement("button");
+      consent.type = "button";
+      consent.textContent = "Autorizar monitor demo do Galaxy";
+      const status = document.createElement("p");
+      document.getElementById("painel").prepend(consent, status);
+      consent.onclick = async () => {
+        consent.disabled = true;
+        try {
+          const response = await fetch("/api/galaxy/android-approval/approve", {
+            method: "POST", headers: { ...galaxyHeaders, "X-Aion-Android": androidChallenge }, cache: "no-store"
+          });
+          if (!response.ok) throw new Error("A autorização não foi concluída. Entre de novo no AION.");
+          status.textContent = "Monitor autorizado. Volte ao app AION no Galaxy.";
+          history.replaceState(null, "", location.pathname);
+        } catch (error) {
+          status.textContent = error.message;
+          consent.disabled = false;
+        }
+      };
     }
     testeGalaxyBotao.onclick = async () => {
       testeGalaxyBotao.disabled = true;

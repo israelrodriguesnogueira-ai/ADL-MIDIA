@@ -109,6 +109,38 @@ export async function monitorGalaxy(request, db, { id, sync, stop }) {
   return json({ action: state === "STOPPED" ? "STOP" : "MONITOR" });
 }
 
+export async function authorizeAndroidMonitor(request, db, operation) {
+  if (!db) return json({ erro: "Banco indisponível." }, 503);
+  if (request.method !== "POST") return json({ erro: "Método indisponível." }, 405);
+  const value = request.headers.get("X-Aion-Android") || "";
+  if (!/^[0-9a-f]{64}$/.test(value)) return json({ erro: "Identificação inválida." }, 400);
+  await db.prepare(`CREATE TABLE IF NOT EXISTS ion_android_approval (
+    challenge TEXT PRIMARY KEY, session_id TEXT NOT NULL UNIQUE, expires INTEGER NOT NULL
+  )`).run();
+  const now = Date.now();
+  if (operation === "approve") {
+    await db.prepare("DELETE FROM ion_android_approval WHERE expires <= ?").bind(now).run();
+    await db.prepare("INSERT OR IGNORE INTO ion_android_approval(challenge, session_id, expires) VALUES (?,?,?)")
+      .bind(value, crypto.randomUUID(), now + 300000).run();
+    return json({ approved: true });
+  }
+  const challenge = await digest(value);
+  const approval = await db.prepare("SELECT session_id FROM ion_android_approval WHERE challenge = ? AND expires > ?")
+    .bind(challenge, now).first();
+  if (!approval) return json({ pending: true });
+  await db.prepare(`CREATE TABLE IF NOT EXISTS ion_galaxy_monitor (
+    id TEXT PRIMARY KEY, token_hash TEXT NOT NULL, expires INTEGER NOT NULL,
+    state TEXT NOT NULL DEFAULT 'IDLE', seq INTEGER NOT NULL DEFAULT 0,
+    reads INTEGER NOT NULL DEFAULT 0, market TEXT, updated INTEGER, stopped INTEGER
+  )`).run();
+  const token = await digest("aion-android-monitor:" + value);
+  await db.prepare("INSERT OR IGNORE INTO ion_galaxy_monitor (id, token_hash, expires, state, updated) VALUES (?, ?, ?, 'OPENING', ?)")
+    .bind(approval.session_id, await digest(token), now + duration, now).run();
+  const session = await db.prepare("SELECT expires, stopped FROM ion_galaxy_monitor WHERE id = ?").bind(approval.session_id).first();
+  if (!session || session.stopped || session.expires <= now) return json({ erro: "Sessão encerrada." }, 410);
+  return json({ id: approval.session_id, token, expires: session.expires });
+}
+
 export async function galaxyDevice(request, db, operation) {
   if (!db) return json({ erro: "Banco indisponível." }, 503);
   if (request.method !== (operation === "status" ? "GET" : "POST")) {
