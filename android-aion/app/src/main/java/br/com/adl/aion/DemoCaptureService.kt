@@ -35,6 +35,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -92,6 +94,7 @@ internal class DemoCaptureService : Service() {
             display = capture.createVirtualDisplay("AION demo", width, height, density,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.surface, null, null)
             running = true
+            captureState.value = true
             scope.launch { monitor(owner, approved, reader, manager) }
         } catch (_: Exception) {
             android.widget.Toast.makeText(this, "Não foi possível iniciar a captura do AION.", android.widget.Toast.LENGTH_LONG).show()
@@ -182,6 +185,7 @@ internal class DemoCaptureService : Service() {
     }
 
     override fun onDestroy() {
+        captureState.value = false
         scope.cancel()
         display?.release()
         frames?.setOnImageAvailableListener(null, null)
@@ -192,6 +196,9 @@ internal class DemoCaptureService : Service() {
     }
 
     companion object {
+        private val captureState = MutableStateFlow(false)
+        val isCapturing = captureState.asStateFlow()
+
         private const val CHANNEL = "aion_demo"
         private const val NOTIFICATION = 320
         private const val ACTION_STOP = "br.com.adl.aion.STOP_DEMO_CAPTURE"
