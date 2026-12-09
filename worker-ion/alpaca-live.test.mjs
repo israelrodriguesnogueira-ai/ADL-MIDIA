@@ -10,8 +10,8 @@ function fixture() {
   let url = "https://app.alpaca.markets/account/login";
   const target = { _targetId: "target", page: async () => page };
   const page = {
-    setViewport: async () => {}, setRequestInterception: async () => {},
-    on() {}, goto: async value => { url = value; }, url: () => url,
+    setViewport: async () => {}, waitForSelector: async () => {},
+    goto: async value => { url = value; }, url: () => url,
     target: () => target, screenshot: async () => new Uint8Array([1, 2]),
     evaluate: async () => ({ title: "Alpaca", text: "Paper Trading" }),
     mouse: { click: async (...position) => { clicks.push(position); } },
