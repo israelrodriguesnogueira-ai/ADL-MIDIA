@@ -1,7 +1,8 @@
 const ALPACA_HOST = "app.alpaca.markets";
 const ALPACA_LOGIN = "https://app.alpaca.markets/account/login";
 const SESSION_MS = 180_000;
-const DAILY_STARTS = 2;
+const SESSION_RESERVE_MS = SESSION_MS + 80_000;
+const DAILY_BUDGET_MS = 540_000;
 const VIEWPORT = { width: 960, height: 640 };
 const PREFIX = "/api/alpaca-live/";
 const ACTIONS = new Map([
@@ -67,8 +68,10 @@ async function closeBrowser(driver, binding, browserId) {
   try {
     const browser = await driver.connect(binding, browserId);
     await browser.close();
+    return true;
   } catch {
-    // Browser Run may already have closed the expired or disconnected session.
+    // Retain the reservation when the provider cannot acknowledge closure.
+    return false;
   }
 }
 
@@ -107,15 +110,26 @@ export function createAlpacaLiveClass(driver) {
 
     async end(session) {
       await this.storage.delete("session");
-      await closeBrowser(driver, this.binding, session.browserId);
+      const closed = await closeBrowser(driver, this.binding, session.browserId);
+      if (closed && session.budgetDay) await this.refund(session.budgetDay, session.started);
+    }
+
+    async refund(day, started) {
+      const budget = await this.storage.get("budget");
+      if (budget?.day !== day) return;
+      const unused = Math.max(0, SESSION_RESERVE_MS - (Date.now() - started));
+      await this.storage.put("budget", { day, reservedMs: Math.max(0, budget.reservedMs - unused) });
     }
 
     async open() {
       const day = today();
       const counter = await this.storage.get("budget");
-      const starts = counter?.day === day ? counter.starts : 0;
-      if (starts >= DAILY_STARTS) return reply({ error: "Limite diário da homologação atingido." }, 429);
-      await this.storage.put("budget", { day, starts: starts + 1 });
+      const reservedMs = counter?.day === day ? (counter.reservedMs ?? counter.starts * SESSION_RESERVE_MS) : 0;
+      if (reservedMs + SESSION_RESERVE_MS > DAILY_BUDGET_MS) {
+        return reply({ error: "Limite diário da homologação atingido." }, 429);
+      }
+      const started = Date.now();
+      await this.storage.put("budget", { day, reservedMs: reservedMs + SESSION_RESERVE_MS });
       const browser = await driver.launch(this.binding);
       try {
         const page = await browser.newPage();
@@ -124,6 +138,7 @@ export function createAlpacaLiveClass(driver) {
         const session = {
           id: crypto.randomUUID(), browserId: browser.sessionId(), targetId: page.target()._targetId,
           mode: "aion", revision: 0, expires: Date.now() + SESSION_MS, userLease: null,
+          started, budgetDay: day,
         };
         if (!session.targetId) throw new Error("Alpaca browser did not expose a page target");
         await this.storage.setAlarm(session.expires);
@@ -131,7 +146,8 @@ export function createAlpacaLiveClass(driver) {
         await browser.disconnect();
         return reply(publicSession(session), 201);
       } catch (error) {
-        await browser.close().catch(() => {});
+        const closed = await browser.close().then(() => true, () => false);
+        if (closed) await this.refund(day, started);
         throw error;
       }
     }
