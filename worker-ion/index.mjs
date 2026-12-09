@@ -108,6 +108,12 @@ async function statusMudanca(request, env, id) {
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
+    if (path === "/aion-alpaca" || path.startsWith("/api/alpaca-live/")) {
+      if (!env.ION_ALPACA_PREVIEW) return new Response("Homologação Alpaca indisponível.", { status: 503 });
+      const destino = new URL(request.url);
+      if (path === "/aion-alpaca") destino.pathname = "/";
+      return env.ION_ALPACA_PREVIEW.fetch(new Request(destino, request));
+    }
     if (path.startsWith("/aion-voz/")) return servirVozFaber(request, path);
     if (path === "/executor-javascript" && request.method === "GET") return paginaExecutor();
     const armazenamento = env.ION_VIDEOS_DB ? arquivosEmD1(env.ION_VIDEOS_DB) : undefined;
