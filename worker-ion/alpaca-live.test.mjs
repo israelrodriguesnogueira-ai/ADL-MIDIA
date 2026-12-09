@@ -81,3 +81,14 @@ test("withholds non-Paper content even when the remote page contains a Paper lab
   const result = await f.call("read", id, { revision: 0 });
   assert.deepEqual(await result.json(), { paper: false, path: "/live/dashboard", title: null, text: null });
 });
+
+test("releases unused browser time after a confirmed early close", async () => {
+  const f = fixture();
+  for (let i = 0; i < 3; i++) {
+    const opened = await f.call("open", null, {});
+    assert.equal(opened.status, 201);
+    const { id } = await opened.json();
+    assert.equal((await f.call("close", id, {})).status, 200);
+  }
+  assert.equal(f.closed(), 3);
+});
