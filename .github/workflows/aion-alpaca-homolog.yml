@@ -1,0 +1,39 @@
+name: Aion Alpaca homologação
+
+on:
+  push:
+    branches: ["aion/alpaca-live"]
+    paths:
+      - "worker-ion/**"
+      - ".github/workflows/aion-alpaca-homolog.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aion-alpaca-homologacao
+  cancel-in-progress: false
+
+jobs:
+  homologacao:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: worker-ion
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: worker-ion/package-lock.json
+      - run: npm ci
+      - run: npm run test:alpaca
+      - run: npx --no-install wrangler deploy --config wrangler.alpaca.toml --dry-run
+      - name: Implantar apenas a homologação Alpaca
+        env:
+          CLOUDFLARE_ACCOUNT_ID: dcedad52c4d58ad2458d1b6aa70fb716
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_SEND_METRICS: "false"
+        run: npx --no-install wrangler deploy --config wrangler.alpaca.toml
