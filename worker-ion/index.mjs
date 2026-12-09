@@ -1,3 +1,6 @@
+import puppeteer from "@cloudflare/puppeteer";
+import { createAlpacaLiveClass } from "./alpaca-live.mjs";
+import { mountAlpacaLive } from "./alpaca-live-ui.mjs";
 import { authorizeAndroidMonitor, galaxyDevice, monitorGalaxy, monitorGalaxyClient } from "./monitor-galaxy.mjs";
 import { clienteGalaxy, testeGalaxy } from "./teste-galaxy.mjs";
 import { executarMotor, limiteCompartilhado } from "./motores-ia.mjs";
@@ -105,9 +108,25 @@ async function statusMudanca(request, env, id) {
   })(request);
 }
 
+export const AlpacaLiveSession = createAlpacaLiveClass(puppeteer);
+
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
+    if (path.startsWith("/api/alpaca-live/")) {
+      const ownerEmail = env.ION_OWNER_EMAIL?.trim().toLowerCase();
+      const audience = env.ION_GOOGLE_CLIENT_ID?.trim();
+      if (!ownerEmail || !audience || !env.ION_ALPACA_BROWSER || !env.ION_ALPACA_SESSION) {
+        return Response.json({ error: "Navegador remoto indisponível." }, { status: 503 });
+      }
+      return protectOwnerRoute({
+        owner: { issuer: GOOGLE_ISSUER, subject: ownerEmail },
+        verifySession: () => verifyAlpacaOwner(request, audience),
+        audit: ({ actor, ...event }) => console.warn(JSON.stringify(event)),
+        action: "alpaca_live",
+        resource: "ion",
+      }, () => env.ION_ALPACA_SESSION.getByName(ownerEmail).fetch(request))(request);
+    }
     if (path.startsWith("/aion-voz/")) return servirVozFaber(request, path);
     if (path === "/executor-javascript" && request.method === "GET") return paginaExecutor();
     const armazenamento = env.ION_VIDEOS_DB ? arquivosEmD1(env.ION_VIDEOS_DB) : undefined;
@@ -247,7 +266,7 @@ export default {
       });
     }
 
-    if (path === "/") return loginPage(audience);
+    if (path === "/") return loginPage(audience, Boolean(env.ION_ALPACA_BROWSER && env.ION_ALPACA_SESSION));
 
     const verifyOwner = protectOwnerRoute({
       owner: { issuer: GOOGLE_ISSUER, subject: ownerEmail },
@@ -1393,7 +1412,25 @@ async function verifyGoogleIdentity(request, audience) {
   return valid ? { issuer: GOOGLE_ISSUER, subject: claims.email.toLowerCase() } : null;
 }
 
-function loginPage(clientId) {
+const alpacaIdentities = new Map();
+
+async function verifyAlpacaOwner(request, audience) {
+  const authorization = request.headers.get("Authorization");
+  if (!authorization || authorization.length > 8192) return null;
+  const now = Date.now();
+  const cached = alpacaIdentities.get(authorization);
+  if (cached?.audience === audience && cached.until > now) return cached.identity;
+  alpacaIdentities.delete(authorization);
+  const identity = await verifyGoogleIdentity(request, audience);
+  if (!identity) return null;
+  const encodedClaims = authorization.split(".")[1];
+  const claims = JSON.parse(decoder.decode(decodeBase64Url(encodedClaims)));
+  if (alpacaIdentities.size >= 8) alpacaIdentities.delete(alpacaIdentities.keys().next().value);
+  alpacaIdentities.set(authorization, { identity, audience, until: Math.min(now + 60_000, claims.exp * 1000) });
+  return identity;
+}
+
+function loginPage(clientId, enableAlpaca) {
   return new Response(`<!doctype html>
 <html lang="pt-BR">
 <meta charset="utf-8">
@@ -1401,6 +1438,15 @@ function loginPage(clientId) {
 <meta name="theme-color" content="#101827">
 <title>Aion</title>
 <style>
+  .alpaca-live { padding: .9rem; border: 1px solid #435577; border-radius: .8rem; }
+  .alpaca-toolbar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+  .alpaca-toolbar h2 { font-size: 1.05rem; margin: 0 auto 0 0; }
+  .alpaca-toolbar button { font: inherit; cursor: pointer; }
+  .alpaca-status { margin: .55rem 0; }
+  .alpaca-frame { width: 100%; height: auto; border-radius: .5rem; vertical-align: top; }
+  .alpaca-manual { cursor: crosshair; }
+  .alpaca-keyboard { margin-top: .5rem; max-width: 100%; }
+  .alpaca-reading pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; }
   :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #101827; color: #f3f6fc; }
   body { margin: 0; }
   main { max-width: 48rem; margin: auto; padding: 3rem 1.25rem; }
@@ -1664,6 +1710,8 @@ function loginPage(clientId) {
 </main>
 <script src="https://accounts.google.com/gsi/client" defer></script>
 <script>
+  const habilitarAlpaca = ${JSON.stringify(enableAlpaca)};
+  ${mountAlpacaLive.toString()}
   const caminhosSincronismo = ${JSON.stringify(caminhosSincronismo)};
   ${scriptSincronismo}
   const LIMITE_TEXTO_CONVERSA = ${LIMITE_TEXTO_CONVERSA};
@@ -1750,7 +1798,7 @@ function loginPage(clientId) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  function connectCommands(areas, credential) {
+  function connectCommands(areas, credential, abrirAlpaca) {
     const central = areas.find(area => area.nome === "Central 6D" && area.url);
     const input = document.getElementById("pedido-ion");
     const send = document.getElementById("enviar-ion");
@@ -3064,6 +3112,20 @@ function loginPage(clientId) {
         input.focus();
         return;
       }
+      if (abrirAlpaca && !file && /^(?:aion[,: ]+)?(?:abra|abrir|acessar|acesse) (?:a )?(?:(?:janela|tela) (?:da )?)?alpaca(?: paper(?: trading)?)?[.!]?$/i.test(request)) {
+        message("Você", request);
+        current.push({ who: "Você", text: request });
+        input.value = "";
+        atualizarBarra();
+        const opened = await abrirAlpaca();
+        const text = opened
+          ? "Janela remota aberta no painel Alpaca Paper."
+          : "A janela não abriu. O painel Alpaca Paper mostra o motivo.";
+        message("Ion", text);
+        current.push({ who: "Ion", text });
+        saveHistory();
+        return;
+      }
       let { command, videoRequest, trafficRequest, scriptParts } = parseCommand(request);
       if (!file && !scriptParts.length && pedidoDeLeitura(command)) {
         const ultimaResposta = findLastMessage(entry => entry.who === "Ion" && entry.text.trim());
@@ -3992,7 +4054,9 @@ function loginPage(clientId) {
   function showPanel(areas, credential) {
     document.getElementById("entrada").hidden = true;
     document.getElementById("painel").hidden = false;
-    connectCommands(areas, credential);
+    const abrirAlpaca = habilitarAlpaca ? mountAlpacaLive(document.getElementById("painel"), credential) : null;
+    connectCommands(areas, credential, abrirAlpaca);
+    if (habilitarAlpaca) return;
     const testeGalaxyBotao = document.createElement("button");
     testeGalaxyBotao.type = "button";
     testeGalaxyBotao.textContent = "Testar conexão com o Galaxy";
