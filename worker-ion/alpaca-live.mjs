@@ -32,16 +32,6 @@ function isPaperPage(url, text) {
   return /\bpaper (?:trading|account)\b/i.test(text);
 }
 
-async function configurePage(page) {
-  await page.setViewport(VIEWPORT);
-  page.on("request", request => {
-    const mainNavigation = request.isNavigationRequest() && request.frame() === page.mainFrame();
-    const action = mainNavigation && !alpacaUrl(request.url()) ? request.abort() : request.continue();
-    void action.catch(() => {});
-  });
-  await page.setRequestInterception(true);
-}
-
 async function snapshot(page) {
   const url = alpacaUrl(page.url());
   if (!url) return { paper: false, path: null, title: null, text: null };
@@ -111,13 +101,13 @@ export function createAlpacaLiveClass(driver) {
     async end(session) {
       await this.storage.delete("session");
       const closed = await closeBrowser(driver, this.binding, session.browserId);
-      if (closed && session.budgetDay) await this.refund(session.budgetDay, session.started);
+      if (closed && session.budgetDay) await this.refund(session.budgetDay, session.started, session.reservation ?? SESSION_RESERVE_MS);
     }
 
-    async refund(day, started) {
+    async refund(day, started, reservation) {
       const budget = await this.storage.get("budget");
       if (budget?.day !== day) return;
-      const unused = Math.max(0, SESSION_RESERVE_MS - (Date.now() - started));
+      const unused = Math.max(0, reservation - (Date.now() - started));
       await this.storage.put("budget", { day, reservedMs: Math.max(0, budget.reservedMs - unused) });
     }
 
@@ -125,30 +115,34 @@ export function createAlpacaLiveClass(driver) {
       const day = today();
       const counter = await this.storage.get("budget");
       const reservedMs = counter?.day === day ? (counter.reservedMs ?? counter.starts * SESSION_RESERVE_MS) : 0;
-      if (reservedMs + SESSION_RESERVE_MS > DAILY_BUDGET_MS) {
+      const reservation = Math.min(SESSION_RESERVE_MS, DAILY_BUDGET_MS - reservedMs);
+      if (reservation < 100_000) {
         return reply({ error: "Limite diário da homologação atingido." }, 429);
       }
       const started = Date.now();
-      await this.storage.put("budget", { day, reservedMs: reservedMs + SESSION_RESERVE_MS });
+      await this.storage.put("budget", { day, reservedMs: reservedMs + reservation });
       const browser = await driver.launch(this.binding);
       try {
         const page = await browser.newPage();
-        await configurePage(page);
-        await page.goto(ALPACA_LOGIN, { waitUntil: "domcontentloaded", timeout: 20_000 });
+        await page.setViewport(VIEWPORT);
+        await page.goto(ALPACA_LOGIN, { waitUntil: "domcontentloaded", timeout: 15_000 });
+        await page.waitForSelector('input[type="password"]', { timeout: 15_000 });
+        if (!alpacaUrl(page.url())) throw new Error("Unexpected Alpaca login origin");
         const session = {
           id: crypto.randomUUID(), browserId: browser.sessionId(), targetId: page.target()._targetId,
-          mode: "aion", revision: 0, expires: Date.now() + SESSION_MS, userLease: null,
-          started, budgetDay: day,
+          mode: "aion", revision: 0,
+          expires: Math.min(Date.now() + SESSION_MS, started + reservation - 60_000), userLease: null,
+          started, budgetDay: day, reservation,
         };
         if (!session.targetId) throw new Error("Alpaca browser did not expose a page target");
         await this.storage.setAlarm(session.expires);
         await this.storage.put("session", session);
         await browser.disconnect();
         return reply(publicSession(session), 201);
-      } catch (error) {
+      } catch {
         const closed = await browser.close().then(() => true, () => false);
-        if (closed) await this.refund(day, started);
-        throw error;
+        if (closed) await this.refund(day, started, reservation);
+        return reply({ error: "O formulário de login da Alpaca não terminou de abrir no navegador remoto." }, 502);
       }
     }
 
