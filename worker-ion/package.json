@@ -1,0 +1,14 @@
+{
+  "name": "aion-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:alpaca": "node --test alpaca-live.test.mjs"
+  },
+  "dependencies": {
+    "@cloudflare/puppeteer": "2.0.1"
+  },
+  "devDependencies": {
+    "wrangler": "4.172.1"
+  }
+}
