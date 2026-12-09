@@ -225,6 +225,7 @@ export function createAlpacaLiveClass(driver) {
           await this.storage.delete("session");
           return reply({ error: "A aba da Alpaca encerrou." }, 410);
         }
+        await page.setViewport(VIEWPORT);
         return await act(page);
       } finally {
         browser.disconnect();
