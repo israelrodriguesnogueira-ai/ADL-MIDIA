@@ -1,0 +1,21 @@
+name = "aion-alpaca-homologacao"
+main = "index.mjs"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+preview_urls = false
+keep_vars = true
+
+[browser]
+binding = "ION_ALPACA_BROWSER"
+
+[ai]
+binding = "ION_AI"
+
+[[durable_objects.bindings]]
+name = "ION_ALPACA_SESSION"
+class_name = "AlpacaLiveSession"
+
+[[migrations]]
+tag = "alpaca-live-v1"
+new_sqlite_classes = ["AlpacaLiveSession"]
