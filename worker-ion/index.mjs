@@ -1,3 +1,4 @@
+import { handleExecutorRoutes } from "./executor-routes.mjs";
 import { authorizeAndroidMonitor, galaxyDevice, monitorGalaxy, monitorGalaxyClient } from "./monitor-galaxy.mjs";
 import { clienteGalaxy, testeGalaxy } from "./teste-galaxy.mjs";
 import { executarMotor, limiteCompartilhado } from "./motores-ia.mjs";
@@ -108,6 +109,7 @@ async function statusMudanca(request, env, id) {
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
+    if (path.startsWith("/executor/")) return handleExecutorRoutes(request, env);
     if (path === "/aion-alpaca" || path.startsWith("/api/alpaca-live/")) {
       if (!env.ION_ALPACA_PREVIEW) return new Response("Homologação Alpaca indisponível.", { status: 503 });
       const destino = new URL(request.url);
