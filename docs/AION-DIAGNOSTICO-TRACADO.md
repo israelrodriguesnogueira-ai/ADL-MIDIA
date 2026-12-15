@@ -19,4 +19,16 @@ Com o ADB conectado ao próprio Galaxy, execute o diagnóstico com o gráfico ab
 python scripts/aion-diagnostico-tracado.py --ao-vivo --abrir-chrome --segundos 150
 ```
 
-O registro local `aion-leitura-visual.jsonl` inclui os quadros analisados e o resumo da rodada. O programa não salva nem envia as capturas neste modo. Quando o traçado não está disponível, registra a falha e aguarda a próxima captura. O modo ao vivo foi testado com ADB simulado e capturas reais salvas. A validação no aparelho, a identificação da conta e a execução de ordens ficam fora desta entrega.
+O registro local `aion-leitura-visual.jsonl` inclui os quadros analisados e o resumo da rodada. O programa não salva nem envia as capturas neste modo. Quando o traçado não está disponível, registra a falha e aguarda a próxima captura. O modo ao vivo foi testado com ADB simulado e capturas reais salvas. A validação completa no aparelho continua pendente.
+
+## Uma tentativa na conta demo
+
+O modo demo usa `aion_leitor_v6.py` e `aion_visual.py` na mesma pasta. O executor precisa de um perfil de acessibilidade da IQ Option configurado para o Chrome no Galaxy. O perfil identifica o contexto da plataforma, a conta de prática ativa, o ativo, o valor, os botões e o recibo. A ausência de perfil, uma conta ambígua ou a falta de qualquer verificação bloqueia o toque.
+
+```bash
+python scripts/aion-diagnostico-tracado.py --ao-vivo --abrir-chrome --ensaio-demo --ativo 'TAO (OTC)' --valor 1
+```
+
+O ensaio termina em `DEMO_CONFERIDA` se cinco capturas coerentes da mesma janela tiverem sido coletadas, os dois últimos quadros mantiverem a direção e a checagem final deixar pelo menos 12 segundos úteis. Para permitir uma tentativa no mesmo tipo de rodada, troque `--ensaio-demo` por `--executar-uma-demo`. Use o ativo e o valor exatos da tela demo. O resultado `ORDEM_DEMO_CONFIRMADA` inclui o identificador do novo recibo. `ORDEM_DEMO_SEM_RECIBO` indica resultado indeterminado e encerra a rodada sem repetir o toque.
+
+Foram testados localmente com simuladores os bloqueios de conta real e tempo insuficiente, a perda de coerência, o ensaio sem toque e uma tentativa sem recibo. A configuração do perfil e o caminho de recibo ainda precisam ser validados no Galaxy.
