@@ -463,6 +463,27 @@ def identificar_conta_no_menu(captura, leitor):
     return next((tipo for tipo, saldo in saldos.items() if saldo == saldo_ativo), None)
 
 
+def identificar_aviso_de_conta(captura, leitor):
+    tela, paisagem = leitor.normalizar(captura)
+    if paisagem:
+        tela = leitor.imagem(tela, "-resize", "1536x691!", "png:-")
+    cabecalho = leitor.rotulo(leitor.texto(tela, (284, 536, 410, 34), paisagem=True))
+    if cabecalho not in {"SEUTIPODESALDOFOIALTERADO", "SEUTINODESALDOFOIALTERADO"}:
+        return None
+    tipo = leitor.rotulo(leitor.texto(tela, (285, 569, 242, 39), paisagem=True))
+    return {"PARAREAL": "REAL", "PARADEMONSTRACAO": "DEMO"}.get(tipo)
+
+
+def ler_conta(captura, leitor):
+    conta = identificar_aviso_de_conta(captura, leitor)
+    if conta:
+        return {"conta_ativa": conta, "origem": "aviso_de_alteracao_no_quadro"}
+    conta = identificar_conta_no_menu(captura, leitor)
+    if conta:
+        return {"conta_ativa": conta, "origem": "seletor_no_quadro"}
+    return {"conta_ativa": "INCONCLUSIVA"}
+
+
 def inspecionar_conta(args):
     try:
         import aion_leitor_v6 as leitor
@@ -477,9 +498,9 @@ def inspecionar_conta(args):
             checar_chrome(adb)
             captura = executar(adb + ["exec-out", "screencap", "-p"], timeout=8)
             checar_chrome(adb)
-            conta = identificar_conta_no_menu(captura, leitor)
-            if conta:
-                print(json.dumps({"evento": "INSPECAO_CONTA", "conta_ativa": conta}))
+            resultado = ler_conta(captura, leitor)
+            if resultado["conta_ativa"] != "INCONCLUSIVA":
+                print(json.dumps({"evento": "INSPECAO_CONTA", **resultado}))
                 return
         except (ValueError, OSError, subprocess.SubprocessError) as erro:
             motivo = str(erro)
@@ -493,7 +514,8 @@ def main():
     fonte = parser.add_mutually_exclusive_group(required=True)
     fonte.add_argument("captura", nargs="?", type=Path)
     fonte.add_argument("--ao-vivo", action="store_true")
-    fonte.add_argument("--inspecionar-conta", action="store_true", help="identifica a conta ativa com o seletor aberto")
+    fonte.add_argument("--inspecionar-conta", action="store_true", help="identifica a conta ativa pelo seletor ou pelo aviso de alteração")
+    fonte.add_argument("--captura-conta", type=Path, help="identifica a conta na imagem salva, sem ADB")
     fonte.add_argument("--inspecionar-demo", action="store_true", help="lista campos visíveis da tela sem tocar")
     parser.add_argument("--segundos", type=int, default=150)
     parser.add_argument("--intervalo", type=float, default=2.0)
@@ -511,7 +533,11 @@ def main():
     if not 1 <= args.segundos <= 3600 or not 0.5 <= args.intervalo <= 60:
         parser.error("Use de 1 a 3600 segundos e intervalo de 0,5 a 60 segundos.")
     try:
-        if args.inspecionar_conta:
+        if args.captura_conta:
+            import aion_leitor_v6 as leitor
+            print(json.dumps({"evento": "INSPECAO_CONTA",
+                              **ler_conta(args.captura_conta.read_bytes(), leitor)}))
+        elif args.inspecionar_conta:
             inspecionar_conta(args)
         elif args.inspecionar_demo:
             inspecionar_demo(args)
@@ -519,7 +545,7 @@ def main():
             acompanhar(args)
         else:
             print(json.dumps(diagnosticar(args.captura.read_bytes(), incluir_pontos=True), ensure_ascii=False))
-    except (ValueError, OSError, subprocess.SubprocessError, ParseError) as erro:
+    except (ImportError, ValueError, OSError, subprocess.SubprocessError, ParseError) as erro:
         print(json.dumps({"estado": "INCONCLUSIVA", "motivo": str(erro)}, ensure_ascii=False))
         return 1
     return 0
