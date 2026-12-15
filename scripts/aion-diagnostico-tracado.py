@@ -329,6 +329,55 @@ def acompanhar(args):
             emitir("FIM_LEITURA_VISUAL", quadros=dict(contagem))
 
 
+def localizar_botoes_visuais(tela, leitor, paisagem=False):
+    """Confere cor, geometria e texto dos dois botões numa captura."""
+    if paisagem:
+        tela = leitor.imagem(tela, "-resize", "1536x691!", "png:-")
+    x0, y0, largura, altura = 1240, 260, 230, 386
+    rgb = leitor.imagem(tela, "-crop", f"{largura}x{altura}+{x0}+{y0}",
+                       "+repage", "-alpha", "off", "-depth", "8", "rgb:-")
+    if len(rgb) != largura * altura * 3:
+        raise ValueError("Painel de botões fora das dimensões esperadas.")
+    linhas = {"ACIMA": [], "ABAIXO": []}
+    for y in range(altura):
+        verdes, vermelhos = [], []
+        for x in range(largura):
+            i = (y * largura + x) * 3
+            r, g, b = rgb[i:i + 3]
+            if g >= 115 and g - max(r, b) >= 42:
+                verdes.append(x)
+            if r >= 140 and r - max(g, b) >= 65:
+                vermelhos.append(x)
+        for rotulo, colunas in (("ACIMA", verdes), ("ABAIXO", vermelhos)):
+            if len(colunas) >= 75:
+                linhas[rotulo].append((y, colunas[0], colunas[-1]))
+    botoes = {}
+    for rotulo, linhas_cor in linhas.items():
+        faixas = []
+        for linha in linhas_cor:
+            if not faixas or linha[0] - faixas[-1][-1][0] > 2:
+                faixas.append([])
+            faixas[-1].append(linha)
+        candidatos = [f for f in faixas if 38 <= len(f) <= 100]
+        if len(candidatos) != 1:
+            raise ValueError(f"Botão {rotulo} ausente, encoberto ou ambíguo.")
+        faixa = candidatos[0]
+        esquerda = x0 + round(median(linha[1] for linha in faixa))
+        direita = x0 + round(median(linha[2] for linha in faixa))
+        topo = y0 + faixa[0][0]
+        inferior = y0 + faixa[-1][0]
+        area = (esquerda, topo, direita - esquerda + 1, inferior - topo + 1)
+        texto = leitor.rotulo(leitor.texto(tela, area, paisagem=True))
+        if rotulo not in texto:
+            raise ValueError(f"A cor do botão {rotulo} foi localizada, mas o texto não foi confirmado.")
+        botoes[rotulo] = area
+    acima, abaixo = botoes["ACIMA"], botoes["ABAIXO"]
+    if (abs(acima[0] - abaixo[0]) > 20 or abs(acima[2] - abaixo[2]) > 25
+            or abs(acima[3] - abaixo[3]) > 20 or acima[1] + acima[3] > abaixo[1]):
+        raise ValueError("Os botões não formam o painel esperado.")
+    return botoes
+
+
 def resumir_hierarquia(arvore, ativo):
     """Mostra possíveis seletores, sem copiar saldos, URLs ou textos do histórico."""
     grupos = {k: [] for k in ("conta_demo", "conta_real", "ativo", "acima", "abaixo",
@@ -417,6 +466,11 @@ def inspecionar_demo(args):
                             "valor_legivel": bool(painel.get("valor")),
                             "contador_segundos": painel.get("contador_segundos"),
                         }
+                        try:
+                            resultado["botoes_localizados"] = localizar_botoes_visuais(tela, leitor, paisagem)
+                        except (ValueError, OSError, subprocess.SubprocessError) as erro:
+                            resultado["botoes_localizados"] = None
+                            resultado["motivo_botoes"] = str(erro)
                     except (AttributeError, ValueError, OSError, subprocess.SubprocessError):
                         resultado["painel_por_imagem"] = None
             except ImportError:
@@ -516,6 +570,7 @@ def main():
     fonte.add_argument("--ao-vivo", action="store_true")
     fonte.add_argument("--inspecionar-conta", action="store_true", help="identifica a conta ativa pelo seletor ou pelo aviso de alteração")
     fonte.add_argument("--captura-conta", type=Path, help="identifica a conta na imagem salva, sem ADB")
+    fonte.add_argument("--captura-botoes", type=Path, help="localiza botões numa captura, sem ADB")
     fonte.add_argument("--inspecionar-demo", action="store_true", help="lista campos visíveis da tela sem tocar")
     parser.add_argument("--segundos", type=int, default=150)
     parser.add_argument("--intervalo", type=float, default=2.0)
@@ -533,7 +588,12 @@ def main():
     if not 1 <= args.segundos <= 3600 or not 0.5 <= args.intervalo <= 60:
         parser.error("Use de 1 a 3600 segundos e intervalo de 0,5 a 60 segundos.")
     try:
-        if args.captura_conta:
+        if args.captura_botoes:
+            import aion_leitor_v6 as leitor
+            tela, paisagem = leitor.normalizar(args.captura_botoes.read_bytes())
+            print(json.dumps({"evento": "INSPECAO_BOTOES",
+                              "botoes_localizados": localizar_botoes_visuais(tela, leitor, paisagem)}))
+        elif args.captura_conta:
             import aion_leitor_v6 as leitor
             print(json.dumps({"evento": "INSPECAO_CONTA",
                               **ler_conta(args.captura_conta.read_bytes(), leitor)}))
