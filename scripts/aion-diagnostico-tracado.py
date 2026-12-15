@@ -243,21 +243,84 @@ def checagem_demo(adb, leitor, executor, perfil, ordem, ultima, capturar=None):
     return x, y, anteriores, saldo
 
 
+def saldo_no_topo(tela, leitor):
+    return leitor.moeda(leitor.texto(tela, (1015, 35, 174, 36)))
+
+
+def aguardar_seletor_demo(adb, leitor):
+    fim = time.monotonic() + 60
+    while time.monotonic() < fim:
+        try:
+            checar_chrome(adb)
+            captura = executar(adb + ["exec-out", "screencap", "-p"], timeout=8)
+            checar_chrome(adb)
+            tela, paisagem = leitor.normalizar(captura)
+            if not paisagem:
+                saldos = leitor.contas(tela)
+                if set(saldos) == {"REAL", "DEMO"}:
+                    saldo = saldo_no_topo(tela, leitor)
+                    if (saldo.startswith("$") and saldo == saldos["DEMO"]
+                            and saldo != saldos["REAL"]):
+                        return saldo
+        except (ValueError, OSError, subprocess.SubprocessError):
+            pass
+        time.sleep(1)
+    raise ValueError("Conta de prática não confirmada pelo seletor.")
+
+
+def coordenada_retrato(area, captura):
+    largura, altura = struct.unpack(">II", captura[16:24])
+    if not 0 < largura < altura:
+        raise ValueError("Orientação diferente da calibrada para o toque.")
+    x, y, w, h = area
+    px = max(0, min(largura - 1, largura - 1 - round((y + h / 2) * largura / 691)))
+    py = max(0, min(altura - 1, round((x + w / 2) * altura / 1536)))
+    return px, py
+
+
+def checagem_demo_visual(adb, leitor, executor, ordem, ultima, saldo_demo):
+    checar_chrome(adb)
+    inicio = time.monotonic()
+    captura = executar(adb + ["exec-out", "screencap", "-p"], timeout=8)
+    tela, paisagem = leitor.normalizar(captura)
+    if paisagem or saldo_no_topo(tela, leitor) != saldo_demo:
+        raise ValueError("A conta de prática da rodada não está confirmada na captura final.")
+    painel = ler_painel_demo(captura, leitor)
+    visual = diagnosticar(captura)["julgamento"]
+    esperado = {"ACIMA": "SUBIDA", "ABAIXO": "DESCIDA"}[ordem["direcao"]]
+    if (not sequencia_coerente(ultima, (inicio, painel, visual))
+            or painel["ativo"].strip().casefold() != ordem["ativo"].strip().casefold()
+            or not executor.mesmo_valor(ordem["valor"], painel["valor"])
+            or visual.get("estado") != "PADRAO_VISUAL" or visual.get("sentido") != esperado):
+        raise ValueError("A captura final não manteve o ativo, o vencimento, o valor e a direção.")
+    botoes = localizar_botoes_visuais(tela, leitor)
+    x, y = coordenada_retrato(botoes[ordem["direcao"]], captura)
+    checar_chrome(adb)
+    agora = time.monotonic()
+    saldo = min(painel["contador_segundos"] - (agora - inicio),
+                ultima[1]["contador_segundos"] - (agora - ultima[0]))
+    if saldo < 12:
+        raise ValueError(f"Janela descartada: somente {saldo:.1f}s úteis.")
+    return x, y, saldo
+
+
 def preparar_demo(args):
-    if not (args.ensaio_demo or args.executar_uma_demo):
+    if not (args.ensaio_demo or args.executar_uma_demo or args.executar_demo_visual):
         return None
     try:
         import aion_leitor_v6 as leitor
         import aion_visual as executor
     except ImportError as erro:
         raise ValueError("O modo demo precisa de aion_leitor_v6.py e aion_visual.py na mesma pasta.") from erro
+    executor.dinheiro(args.valor)
+    if args.executar_demo_visual:
+        return leitor, executor, None
     try:
         perfil = executor.ler_perfil()
     except ValueError as erro:
         raise ValueError(f"{erro} Use --inspecionar-demo para identificar os campos da tela.") from erro
     if perfil["pacote"] != "com.android.chrome":
         raise ValueError("O perfil demo precisa corresponder ao Chrome.")
-    executor.dinheiro(args.valor)
     return leitor, executor, perfil
 
 
@@ -280,6 +343,12 @@ def acompanhar(args):
             if args.abrir_chrome:
                 executar(adb + ["shell", "am", "start", "-a", "android.intent.action.MAIN",
                                 "-c", "android.intent.category.LAUNCHER", "-p", "com.android.chrome"])
+            saldo_demo = None
+            if args.executar_demo_visual:
+                print("Abra o seletor de contas no Chrome. Vou conferir a conta de prática.", flush=True)
+                saldo_demo = aguardar_seletor_demo(adb, demo[0])
+                emitir("CONTA_DE_PRATICA_CONFERIDA")
+                print("Feche só o seletor e mantenha o gráfico visível.", flush=True)
             fim = time.monotonic() + args.segundos
             while time.monotonic() < fim:
                 inicio = time.monotonic()
@@ -302,6 +371,18 @@ def acompanhar(args):
                         if direcao:
                             ordem = {"conta": "DEMO", "ativo": args.ativo,
                                      "direcao": direcao, "valor": args.valor}
+                            if args.executar_demo_visual:
+                                x, y, saldo = checagem_demo_visual(adb, leitor, executor, ordem, item, saldo_demo)
+                                emitir("TOQUE_DEMO_TENTATIVA", ativo=args.ativo, direcao=direcao,
+                                       valor=args.valor, expiracao=painel["expiracao"],
+                                       segundos_uteis=round(saldo, 2))
+                                try:
+                                    executar(adb + ["shell", "input", "tap", str(x), str(y)], timeout=4)
+                                except (OSError, subprocess.SubprocessError) as erro:
+                                    emitir("TOQUE_DEMO_INDETERMINADO", motivo=str(erro))
+                                else:
+                                    emitir("TOQUE_DEMO_ENVIADO", recibo="PENDENTE_DE_HISTORICO")
+                                break
                             x, y, antigos, saldo = checagem_demo(adb, leitor, executor, perfil, ordem, item)
                             emitir("DEMO_CONFERIDA", ativo=args.ativo, direcao=direcao,
                                    segundos_uteis=round(saldo, 2))
@@ -639,10 +720,12 @@ def main():
     modo = parser.add_mutually_exclusive_group()
     modo.add_argument("--ensaio-demo", action="store_true", help="só verifica se o toque seria possível")
     modo.add_argument("--executar-uma-demo", action="store_true", help="permite uma única tentativa na conta demo")
+    modo.add_argument("--executar-demo-visual", action="store_true",
+                      help="permite uma única tentativa por imagem na conta de prática")
     parser.add_argument("--ativo", help="nome exato do ativo para o modo demo")
     parser.add_argument("--valor", help="valor exato exibido no painel demo")
     args = parser.parse_args()
-    if (args.ensaio_demo or args.executar_uma_demo) and not (args.ao_vivo and args.ativo and args.valor):
+    if (args.ensaio_demo or args.executar_uma_demo or args.executar_demo_visual) and not (args.ao_vivo and args.ativo and args.valor):
         parser.error("O modo demo exige --ao-vivo, --ativo e --valor.")
     if not 1 <= args.segundos <= 3600 or not 0.5 <= args.intervalo <= 60:
         parser.error("Use de 1 a 3600 segundos e intervalo de 0,5 a 60 segundos.")
