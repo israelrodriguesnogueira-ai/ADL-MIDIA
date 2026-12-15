@@ -163,6 +163,10 @@ def dispositivo_adb(serial):
     return conectados[0]
 
 
+class ChromeForaDeFoco(ValueError):
+    pass
+
+
 def checar_chrome(adb):
     saida = executar(adb + ["shell", "dumpsys", "window"], timeout=4).decode(errors="replace")
     foco = re.search(r"mCurrentFocus\s*=\s*Window\{[^\n]*?\bu\d+ ([\w.]+)/", saida)
@@ -172,7 +176,8 @@ def checar_chrome(adb):
         foco = re.search(r"^\s*(?:topResumedActivity|mResumedActivity|ResumedActivity)\s*[:=]"
                          r"[^\n]*?\bu\d+ ([\w.]+)/", saida, re.MULTILINE)
     if foco is None or foco.group(1) != "com.android.chrome":
-        raise ValueError("Aguardando o Chrome em primeiro plano.")
+        pacote = foco.group(1) if foco else "indeterminado"
+        raise ChromeForaDeFoco(f"Chrome fora do primeiro plano. Aplicativo detectado: {pacote}.")
 
 
 def ler_painel_demo(captura, leitor):
@@ -368,21 +373,43 @@ def inspecionar_demo(args):
     if args.abrir_chrome:
         executar(adb + ["shell", "am", "start", "-a", "android.intent.action.MAIN",
                         "-c", "android.intent.category.LAUNCHER", "-p", "com.android.chrome"])
-        print("Deixe a tela da conta demo visível. Captura em 8 segundos, sem toque.", flush=True)
-        time.sleep(8)
-    checar_chrome(adb)
+    print("Volte à aba de TAO no Chrome. Vou aguardar até 60 segundos, sem tocar.", flush=True)
+    limite = time.monotonic() + 60
+    motivo = "Chrome não detectado."
     remoto = f"/data/local/tmp/aion-inspecao-{uuid4().hex}.xml"
     try:
-        executar(adb + ["shell", "uiautomator", "dump", remoto], timeout=15)
-        xml = executar(adb + ["exec-out", "cat", remoto], timeout=8)
-        checar_chrome(adb)
-        resultado = resumir_hierarquia(fromstring(xml), args.ativo or "TAO (OTC)")
+        while time.monotonic() < limite:
+            try:
+                checar_chrome(adb)
+                time.sleep(0.7)
+                checar_chrome(adb)
+                executar(adb + ["shell", "uiautomator", "dump", remoto], timeout=15)
+                xml = executar(adb + ["exec-out", "cat", remoto], timeout=8)
+                checar_chrome(adb)
+            except ChromeForaDeFoco as erro:
+                motivo = str(erro)
+                time.sleep(1)
+                continue
+            resultado = resumir_hierarquia(fromstring(xml), args.ativo or "TAO (OTC)")
+            if not resultado["candidatos"]["ativo"]:
+                # Distingue a aba errada de uma interface sem rótulos acessíveis.
+                try:
+                    import aion_leitor_v6 as leitor
+                    captura = executar(adb + ["exec-out", "screencap", "-p"], timeout=8)
+                    checar_chrome(adb)
+                    tela, paisagem = leitor.normalizar(captura)
+                    resultado["ativo_por_imagem"] = (leitor.aba_paisagem(tela) if paisagem
+                                                     else leitor.aba(tela))
+                except (ImportError, ValueError, OSError, subprocess.SubprocessError):
+                    resultado["ativo_por_imagem"] = None
+            print(json.dumps(resultado, ensure_ascii=False, indent=2))
+            return
+        raise ValueError(f"Inspeção não iniciada dentro de 60 segundos. {motivo}")
     finally:
         try:
             executar(adb + ["shell", "rm", "-f", remoto], timeout=4)
         except (OSError, subprocess.SubprocessError):
             pass
-    print(json.dumps(resultado, ensure_ascii=False, indent=2))
 
 
 def main():
