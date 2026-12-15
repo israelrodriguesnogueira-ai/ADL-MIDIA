@@ -564,28 +564,39 @@ def inspecionar_conta(args):
                       "motivo": motivo}, ensure_ascii=False))
 
 
-def direcao_no_historico(tela, leitor, y):
-    rgb = leitor.imagem(tela, "-crop", f"26x25+539+{y + 2}", "+repage",
+def setas_no_historico(tela, leitor):
+    largura, altura, topo = 24, 460, 227
+    rgb = leitor.imagem(tela, "-crop", f"{largura}x{altura}+540+{topo}", "+repage",
                        "-alpha", "off", "-depth", "8", "rgb:-")
-    verdes = vermelhos = 0
-    for vermelho, verde, azul in zip(rgb[::3], rgb[1::3], rgb[2::3]):
-        verdes += verde >= 95 and verde > max(vermelho, azul) + 33
-        vermelhos += vermelho >= 112 and vermelho > max(verde, azul) + 38
-    if verdes >= 15 and verdes > 3 * vermelhos:
-        return "ACIMA"
-    if vermelhos >= 15 and vermelhos > 3 * verdes:
-        return "ABAIXO"
-    return None
+    if len(rgb) != largura * altura * 3:
+        raise ValueError("Coluna de direção fora do painel esperado.")
+    faixas = []
+    for y in range(altura):
+        faixa = rgb[y * largura * 3:(y + 1) * largura * 3]
+        pixels = tuple(zip(faixa[::3], faixa[1::3], faixa[2::3]))
+        verdes = sum(g >= 95 and g > max(r, b) + 33 for r, g, b in pixels)
+        vermelhos = sum(r >= 112 and r > max(g, b) + 38 for r, g, b in pixels)
+        if max(verdes, vermelhos) < 3 or verdes == vermelhos:
+            continue
+        direcao = "ACIMA" if verdes > vermelhos else "ABAIXO"
+        if not faixas or faixas[-1][-1][:2] != (y - 1, direcao):
+            faixas.append([])
+        faixas[-1].append((y, direcao, max(verdes, vermelhos)))
+    return [(topo + (faixa[0][0] + faixa[-1][0]) // 2 - 16, faixa[0][1])
+            for faixa in faixas if 7 <= len(faixa) <= 13
+            and sum(pixels for _, _, pixels in faixa) >= 65]
 
 
-def linha_historico(tela, leitor, y):
+def linha_historico(tela, leitor, linha):
+    y, direcao = linha
+    if y < 224 or y + 50 > 691:
+        return None
     hora = leitor.texto(tela, (294, y, 55, 30), paisagem=True)
     if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", hora):
         return None
-    data = leitor.texto(tela, (294, y + 32, 57, 25), paisagem=True)
+    data = leitor.texto(tela, (294, y + 32, 57, min(25, 691 - y - 32)), paisagem=True)
     ativo = leitor.texto(tela, (394, y + 1, 142, 30), paisagem=True)
     valor = leitor.texto(tela, (567, y, 63, 31), paisagem=True)
-    direcao = direcao_no_historico(tela, leitor, y)
     if (not re.fullmatch(r"[0-3]?\d [A-Z]{3}", data) or not ativo
             or not re.fullmatch(r"(?:R\$|\$|€)\s*\d+(?:[.,]\d{1,2})?", valor)
             or direcao is None):
@@ -602,9 +613,9 @@ def ler_historico(captura, leitor):
     titulo = leitor.rotulo(leitor.texto(tela, (286, 137, 207, 31), paisagem=True))
     if titulo != "HISTORICODETRADING":
         raise ValueError("Painel Histórico de trading não reconhecido.")
+    setas = setas_no_historico(tela, leitor)
     with ThreadPoolExecutor(max_workers=3) as tarefas:
-        linhas = list(tarefas.map(lambda y: linha_historico(tela, leitor, y),
-                                  (287, 372, 457, 542, 627)))
+        linhas = list(tarefas.map(lambda linha: linha_historico(tela, leitor, linha), setas))
     registros = [linha for linha in linhas if linha is not None]
     return {"evento": "INSPECAO_HISTORICO", "registros": registros,
             "linhas_inconclusivas": len(linhas) - len(registros)}
