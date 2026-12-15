@@ -376,6 +376,8 @@ def inspecionar_demo(args):
     print("Volte à aba de TAO no Chrome. Vou aguardar até 60 segundos, sem tocar.", flush=True)
     limite = time.monotonic() + 60
     motivo = "Chrome não detectado."
+    ultimo_resultado = None
+    ativo_esperado = args.ativo or "TAO (OTC)"
     remoto = f"/data/local/tmp/aion-inspecao-{uuid4().hex}.xml"
     try:
         while time.monotonic() < limite:
@@ -383,6 +385,7 @@ def inspecionar_demo(args):
                 checar_chrome(adb)
                 time.sleep(0.7)
                 checar_chrome(adb)
+                executar(adb + ["shell", "rm", "-f", remoto], timeout=4)
                 executar(adb + ["shell", "uiautomator", "dump", remoto], timeout=15)
                 xml = executar(adb + ["exec-out", "cat", remoto], timeout=8)
                 checar_chrome(adb)
@@ -390,19 +393,36 @@ def inspecionar_demo(args):
                 motivo = str(erro)
                 time.sleep(1)
                 continue
-            resultado = resumir_hierarquia(fromstring(xml), args.ativo or "TAO (OTC)")
-            if not resultado["candidatos"]["ativo"]:
-                # Distingue a aba errada de uma interface sem rótulos acessíveis.
-                try:
-                    import aion_leitor_v6 as leitor
-                    captura = executar(adb + ["exec-out", "screencap", "-p"], timeout=8)
-                    checar_chrome(adb)
-                    tela, paisagem = leitor.normalizar(captura)
-                    resultado["ativo_por_imagem"] = (leitor.aba_paisagem(tela) if paisagem
-                                                     else leitor.aba(tela))
-                except (ImportError, ValueError, OSError, subprocess.SubprocessError):
-                    resultado["ativo_por_imagem"] = None
-            print(json.dumps(resultado, ensure_ascii=False, indent=2))
+            resultado = resumir_hierarquia(fromstring(xml), ativo_esperado)
+            if resultado["candidatos"]["ativo"]:
+                resultado["ativo_confirmado_por"] = "acessibilidade"
+                print(json.dumps(resultado, ensure_ascii=False, indent=2))
+                return
+            try:
+                import aion_leitor_v6 as leitor
+                captura = executar(adb + ["exec-out", "screencap", "-p"], timeout=8)
+                checar_chrome(adb)
+                tela, paisagem = leitor.normalizar(captura)
+                nome = leitor.aba_paisagem(tela) if paisagem else leitor.aba(tela)
+                resultado["ativo_por_imagem"] = nome
+                resultado["estado_ocr"] = "ATIVO_LIDO" if nome else "ATIVO_ILEGIVEL"
+            except ImportError:
+                resultado["estado_ocr"] = "LEITOR_NAO_DISPONIVEL"
+            except (AttributeError, ValueError, OSError, subprocess.SubprocessError) as erro:
+                resultado["estado_ocr"] = type(erro).__name__
+            ultimo_resultado = resultado
+            nome = resultado.get("ativo_por_imagem")
+            if nome and " ".join(nome.split()).casefold() == " ".join(ativo_esperado.split()).casefold():
+                resultado["ativo_confirmado_por"] = "imagem"
+                print(json.dumps(resultado, ensure_ascii=False, indent=2))
+                return
+            if nome:
+                print(f"Ativo visível: {nome}. Aguardando {ativo_esperado}.", flush=True)
+            time.sleep(1)
+        if ultimo_resultado is not None:
+            print(json.dumps({**ultimo_resultado, "estado": "INCONCLUSIVA",
+                              "motivo": f"Ativo {ativo_esperado} não confirmado em 60 segundos."},
+                             ensure_ascii=False, indent=2))
             return
         raise ValueError(f"Inspeção não iniciada dentro de 60 segundos. {motivo}")
     finally:
