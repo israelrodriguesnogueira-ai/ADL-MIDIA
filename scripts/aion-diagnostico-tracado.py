@@ -352,7 +352,7 @@ def resumir_hierarquia(arvore, ativo):
                   for chave in ("text", "content-desc")}
         for grupo in grupos:
             if grupo == "ativo":
-                chaves = [k for k, v in campos.items() if v.casefold() == ativo.casefold()]
+                chaves = [k for k, v in campos.items() if ativo and v.casefold() == ativo.casefold()]
             elif grupo == "possivel_recibo":
                 chaves = [k for k, v in campos.items() if re.search(rotulos[grupo], v, re.I)]
             else:
@@ -373,11 +373,12 @@ def inspecionar_demo(args):
     if args.abrir_chrome:
         executar(adb + ["shell", "am", "start", "-a", "android.intent.action.MAIN",
                         "-c", "android.intent.category.LAUNCHER", "-p", "com.android.chrome"])
-    print("Volte à aba de TAO no Chrome. Vou aguardar até 60 segundos, sem tocar.", flush=True)
+    ativo_esperado = args.ativo
+    alvo = f"a aba de {ativo_esperado}" if ativo_esperado else "o gráfico que já está aberto"
+    print(f"Volte para {alvo} no Chrome. Vou aguardar até 60 segundos, sem tocar.", flush=True)
     limite = time.monotonic() + 60
     motivo = "Chrome não detectado."
     ultimo_resultado = None
-    ativo_esperado = args.ativo or "TAO (OTC)"
     remoto = f"/data/local/tmp/aion-inspecao-{uuid4().hex}.xml"
     try:
         while time.monotonic() < limite:
@@ -406,12 +407,28 @@ def inspecionar_demo(args):
                 nome = leitor.aba_paisagem(tela) if paisagem else leitor.aba(tela)
                 resultado["ativo_por_imagem"] = nome
                 resultado["estado_ocr"] = "ATIVO_LIDO" if nome else "ATIVO_ILEGIVEL"
+                if nome and ativo_esperado is None:
+                    resultado["candidatos"] = resumir_hierarquia(fromstring(xml), nome)["candidatos"]
+                    try:
+                        painel = leitor.leitura(tela, {}, paisagem)
+                        resultado["painel_por_imagem"] = {
+                            "botoes_visiveis": bool(painel.get("botoes")),
+                            "expiracao_legivel": bool(painel.get("expiracao")),
+                            "valor_legivel": bool(painel.get("valor")),
+                            "contador_segundos": painel.get("contador_segundos"),
+                        }
+                    except (AttributeError, ValueError, OSError, subprocess.SubprocessError):
+                        resultado["painel_por_imagem"] = None
             except ImportError:
                 resultado["estado_ocr"] = "LEITOR_NAO_DISPONIVEL"
             except (AttributeError, ValueError, OSError, subprocess.SubprocessError) as erro:
                 resultado["estado_ocr"] = type(erro).__name__
             ultimo_resultado = resultado
             nome = resultado.get("ativo_por_imagem")
+            if nome and ativo_esperado is None:
+                resultado["estado"] = "ATIVO_VISIVEL"
+                print(json.dumps(resultado, ensure_ascii=False, indent=2))
+                return
             if nome and " ".join(nome.split()).casefold() == " ".join(ativo_esperado.split()).casefold():
                 resultado["ativo_confirmado_por"] = "imagem"
                 print(json.dumps(resultado, ensure_ascii=False, indent=2))
@@ -421,7 +438,8 @@ def inspecionar_demo(args):
             time.sleep(1)
         if ultimo_resultado is not None:
             print(json.dumps({**ultimo_resultado, "estado": "INCONCLUSIVA",
-                              "motivo": f"Ativo {ativo_esperado} não confirmado em 60 segundos."},
+                              "motivo": (f"Ativo {ativo_esperado} não confirmado em 60 segundos." if ativo_esperado
+                                         else "Ativo da aba ilegível em 60 segundos.")},
                              ensure_ascii=False, indent=2))
             return
         raise ValueError(f"Inspeção não iniciada dentro de 60 segundos. {motivo}")
