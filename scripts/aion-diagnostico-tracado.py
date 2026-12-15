@@ -168,6 +168,12 @@ class ChromeForaDeFoco(ValueError):
     pass
 
 
+class PainelIlegivel(ValueError):
+    def __init__(self, campos):
+        self.campos = campos
+        super().__init__("Campos indisponíveis no gráfico: " + ", ".join(campos))
+
+
 def checar_chrome(adb):
     saida = executar(adb + ["shell", "dumpsys", "window"], timeout=4).decode(errors="replace")
     foco = re.search(r"mCurrentFocus\s*=\s*Window\{[^\n]*?\bu\d+ ([\w.]+)/", saida)
@@ -184,11 +190,15 @@ def checar_chrome(adb):
 def ler_painel_demo(captura, leitor):
     tela, paisagem = leitor.normalizar(captura)
     leitura = leitor.leitura(tela, {}, paisagem)
-    if (leitura.get("estado") != "LEITURA_OK" or not leitura.get("botoes")
-            or not leitura.get("ativo") or not leitura.get("expiracao")
-            or type(leitura.get("contador_segundos")) is not int
-            or not 0 <= leitura["contador_segundos"] <= 60):
-        raise ValueError("Ativo, vencimento, botões ou contador indisponíveis no gráfico.")
+    faltam = list(leitura.get("faltam", ()))
+    for campo in ("ativo", "valor", "expiracao", "botoes"):
+        if not leitura.get(campo) and campo not in faltam:
+            faltam.append(campo)
+    contador = leitura.get("contador_segundos")
+    if type(contador) is not int or not 0 <= contador <= 60:
+        faltam.append("contador_segundos")
+    if faltam or leitura.get("estado") != "LEITURA_OK":
+        raise PainelIlegivel(faltam or ["painel"])
     return leitura
 
 
@@ -206,8 +216,8 @@ def sequencia_coerente(anterior, atual):
     )
 
 
-def candidato_demo(janela):
-    if len(janela) < 5:
+def candidato_demo(janela, minimo_quadros=5):
+    if len(janela) < minimo_quadros:
         return None
     antes, atual = (item[2] for item in list(janela)[-2:])
     if (antes["estado"] != "PADRAO_VISUAL" or atual["estado"] != "PADRAO_VISUAL"
@@ -355,7 +365,10 @@ def acompanhar(args):
     modo_visual = args.executar_demo_visual or args.executar_visual
     evento_toque = "TOQUE_VISUAL" if args.executar_visual else "TOQUE_DEMO"
     trava = demo[1].trava() if demo else nullcontext()
-    with trava, args.registro.open("a", encoding="utf-8") as registro:
+    analise_paralela = ThreadPoolExecutor(max_workers=1) if args.executar_visual else nullcontext()
+    campos_indisponiveis = Counter()
+    paineis_legiveis = 0
+    with trava, analise_paralela as analise, args.registro.open("a", encoding="utf-8") as registro:
         def emitir(evento, **dados):
             dado = {"hora": datetime.now().astimezone().isoformat(timespec="seconds"),
                     "evento": evento, **dados}
@@ -382,12 +395,26 @@ def acompanhar(args):
                     momento_captura = time.monotonic()
                     captura = executar(adb + ["exec-out", "screencap", "-p"], timeout=8)
                     checar_chrome(adb)
-                    resultado = diagnosticar(captura)
+                    painel = None
+                    erro_painel = None
+                    if analise is not None:
+                        tracado = analise.submit(diagnosticar, captura)
+                        try:
+                            painel = ler_painel_demo(captura, demo[0])
+                        except (ValueError, OSError, subprocess.SubprocessError) as erro:
+                            erro_painel = erro
+                        resultado = tracado.result()
+                    else:
+                        resultado = diagnosticar(captura)
                     contagem[resultado["julgamento"]["estado"]] += 1
                     emitir("QUADRO_VISUAL", leitura_s=round(time.monotonic() - inicio, 2), **resultado)
                     if demo:
                         leitor, executor, perfil = demo
-                        painel = ler_painel_demo(captura, leitor)
+                        if erro_painel is not None:
+                            raise erro_painel
+                        if painel is None:
+                            painel = ler_painel_demo(captura, leitor)
+                        paineis_legiveis += 1
                         if args.executar_visual:
                             emitir("PAINEL_VISUAL", ativo=painel["ativo"], valor=painel["valor"],
                                    expiracao=painel["expiracao"], contador_segundos=painel["contador_segundos"])
@@ -395,7 +422,7 @@ def acompanhar(args):
                         if janela and not sequencia_coerente(janela[-1], item):
                             janela.clear()
                         janela.append(item)
-                        direcao = candidato_demo(janela)
+                        direcao = candidato_demo(janela, minimo_quadros=3 if args.executar_visual else 5)
                         if direcao:
                             ativo = args.ativo or painel["ativo"]
                             ordem = {"ativo": ativo, "direcao": direcao, "valor": args.valor}
@@ -429,6 +456,10 @@ def acompanhar(args):
                                 except (ValueError, OSError, subprocess.SubprocessError, ParseError) as erro:
                                     emitir("ORDEM_DEMO_SEM_RECIBO", motivo=str(erro))
                             break
+                except PainelIlegivel as erro:
+                    janela.clear()
+                    campos_indisponiveis.update(erro.campos)
+                    emitir("PAINEL_ILEGIVEL", campos=erro.campos)
                 except (ValueError, OSError, subprocess.SubprocessError, ParseError) as erro:
                     janela.clear()
                     contagem["INCONCLUSIVA"] += 1
@@ -437,6 +468,9 @@ def acompanhar(args):
         except KeyboardInterrupt:
             emitir("INTERROMPIDA")
         finally:
+            if demo:
+                emitir("RESUMO_PAINEL_VISUAL", paineis_legiveis=paineis_legiveis,
+                       campos_indisponiveis=dict(campos_indisponiveis))
             emitir("FIM_LEITURA_VISUAL", quadros=dict(contagem))
 
 
