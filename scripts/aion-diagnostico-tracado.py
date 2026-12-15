@@ -6,7 +6,8 @@ import struct
 import time
 from collections import Counter, deque
 from contextlib import nullcontext
-from xml.etree.ElementTree import ParseError
+from xml.etree.ElementTree import ParseError, fromstring
+from uuid import uuid4
 from datetime import datetime
 import shutil
 import subprocess
@@ -244,7 +245,10 @@ def preparar_demo(args):
         import aion_visual as executor
     except ImportError as erro:
         raise ValueError("O modo demo precisa de aion_leitor_v6.py e aion_visual.py na mesma pasta.") from erro
-    perfil = executor.ler_perfil()
+    try:
+        perfil = executor.ler_perfil()
+    except ValueError as erro:
+        raise ValueError(f"{erro} Use --inspecionar-demo para identificar os campos da tela.") from erro
     if perfil["pacote"] != "com.android.chrome":
         raise ValueError("O perfil demo precisa corresponder ao Chrome.")
     executor.dinheiro(args.valor)
@@ -320,11 +324,73 @@ def acompanhar(args):
             emitir("FIM_LEITURA_VISUAL", quadros=dict(contagem))
 
 
+def resumir_hierarquia(arvore, ativo):
+    """Mostra possíveis seletores, sem copiar saldos, URLs ou textos do histórico."""
+    grupos = {k: [] for k in ("conta_demo", "conta_real", "ativo", "acima", "abaixo",
+                             "expiracao", "valor", "historico", "possivel_recibo")}
+    rotulos = {
+        "conta_demo": r"conta (?:de prática|demo|de demonstração)|(?:practice|demo) account",
+        "conta_real": r"conta real|real account",
+        "acima": r"acima|higher",
+        "abaixo": r"abaixo|lower",
+        "expiracao": r"expiração|vencimento|expiration",
+        "valor": r"investimento|investir|valor|montante|investment|amount",
+        "historico": r"histórico(?: de trading| de operações)?|trading history",
+        "possivel_recibo": r"\b(?:recibo|comprovante|order confirmation|operação aberta|ordem executada)\b",
+    }
+    total = 0
+    for no in arvore.iter("node"):
+        if no.get("package") != "com.android.chrome":
+            continue
+        total += 1
+        campos = {chave: " ".join((no.get(chave) or "").split())
+                  for chave in ("text", "content-desc")}
+        for grupo in grupos:
+            if grupo == "ativo":
+                chaves = [k for k, v in campos.items() if v.casefold() == ativo.casefold()]
+            elif grupo == "possivel_recibo":
+                chaves = [k for k, v in campos.items() if re.search(rotulos[grupo], v, re.I)]
+            else:
+                chaves = [k for k, v in campos.items() if re.fullmatch(rotulos[grupo], v, re.I)]
+            if chaves and len(grupos[grupo]) < 8:
+                candidato = {k: no.get(k) for k in
+                             ("class", "bounds", "enabled", "clickable", "selected", "checked")
+                             if no.get(k)}
+                candidato["campos"] = chaves
+                if grupo != "possivel_recibo":
+                    candidato["rotulo"] = campos[chaves[0]]
+                grupos[grupo].append(candidato)
+    return {"evento": "INSPECAO_DEMO", "nos_chrome": total, "candidatos": grupos}
+
+
+def inspecionar_demo(args):
+    adb = ["adb", "-s", dispositivo_adb(args.serial)]
+    if args.abrir_chrome:
+        executar(adb + ["shell", "am", "start", "-a", "android.intent.action.MAIN",
+                        "-c", "android.intent.category.LAUNCHER", "-p", "com.android.chrome"])
+        print("Deixe a tela da conta demo visível. Captura em 8 segundos, sem toque.", flush=True)
+        time.sleep(8)
+    checar_chrome(adb)
+    remoto = f"/data/local/tmp/aion-inspecao-{uuid4().hex}.xml"
+    try:
+        executar(adb + ["shell", "uiautomator", "dump", remoto], timeout=15)
+        xml = executar(adb + ["exec-out", "cat", remoto], timeout=8)
+        checar_chrome(adb)
+        resultado = resumir_hierarquia(fromstring(xml), args.ativo or "TAO (OTC)")
+    finally:
+        try:
+            executar(adb + ["shell", "rm", "-f", remoto], timeout=4)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    print(json.dumps(resultado, ensure_ascii=False, indent=2))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     fonte = parser.add_mutually_exclusive_group(required=True)
     fonte.add_argument("captura", nargs="?", type=Path)
     fonte.add_argument("--ao-vivo", action="store_true")
+    fonte.add_argument("--inspecionar-demo", action="store_true", help="lista campos visíveis da tela sem tocar")
     parser.add_argument("--segundos", type=int, default=150)
     parser.add_argument("--intervalo", type=float, default=2.0)
     parser.add_argument("--serial")
@@ -341,11 +407,13 @@ def main():
     if not 1 <= args.segundos <= 3600 or not 0.5 <= args.intervalo <= 60:
         parser.error("Use de 1 a 3600 segundos e intervalo de 0,5 a 60 segundos.")
     try:
-        if args.ao_vivo:
+        if args.inspecionar_demo:
+            inspecionar_demo(args)
+        elif args.ao_vivo:
             acompanhar(args)
         else:
             print(json.dumps(diagnosticar(args.captura.read_bytes(), incluir_pontos=True), ensure_ascii=False))
-    except (ValueError, OSError, subprocess.SubprocessError) as erro:
+    except (ValueError, OSError, subprocess.SubprocessError, ParseError) as erro:
         print(json.dumps({"estado": "INCONCLUSIVA", "motivo": str(erro)}, ensure_ascii=False))
         return 1
     return 0
