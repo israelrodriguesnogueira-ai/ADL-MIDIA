@@ -450,11 +450,50 @@ def inspecionar_demo(args):
             pass
 
 
+def identificar_conta_no_menu(captura, leitor):
+    tela, paisagem = leitor.normalizar(captura)
+    if paisagem:
+        tela = leitor.imagem(tela, "-resize", "1536x691!", "png:-")
+    saldos = leitor.contas(tela)
+    if not saldos or set(saldos) != {"DEMO", "REAL"} or saldos["DEMO"] == saldos["REAL"]:
+        return None
+    saldo_ativo = leitor.moeda(leitor.texto(tela, (1015, 35, 174, 36)))
+    if not saldo_ativo:
+        return None
+    return next((tipo for tipo, saldo in saldos.items() if saldo == saldo_ativo), None)
+
+
+def inspecionar_conta(args):
+    try:
+        import aion_leitor_v6 as leitor
+    except ImportError as erro:
+        raise ValueError("Coloque aion_leitor_v6.py na mesma pasta do script.") from erro
+    adb = ["adb", "-s", dispositivo_adb(args.serial)]
+    print("Volte ao Chrome e abra o seletor pela seta ao lado do saldo. Aguardo até 60 segundos.", flush=True)
+    fim = time.monotonic() + 60
+    motivo = "Seletor sem leitura única da conta ativa."
+    while time.monotonic() < fim:
+        try:
+            checar_chrome(adb)
+            captura = executar(adb + ["exec-out", "screencap", "-p"], timeout=8)
+            checar_chrome(adb)
+            conta = identificar_conta_no_menu(captura, leitor)
+            if conta:
+                print(json.dumps({"evento": "INSPECAO_CONTA", "conta_ativa": conta}))
+                return
+        except (ValueError, OSError, subprocess.SubprocessError) as erro:
+            motivo = str(erro)
+        time.sleep(1)
+    print(json.dumps({"evento": "INSPECAO_CONTA", "conta_ativa": "INCONCLUSIVA",
+                      "motivo": motivo}, ensure_ascii=False))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     fonte = parser.add_mutually_exclusive_group(required=True)
     fonte.add_argument("captura", nargs="?", type=Path)
     fonte.add_argument("--ao-vivo", action="store_true")
+    fonte.add_argument("--inspecionar-conta", action="store_true", help="identifica a conta ativa com o seletor aberto")
     fonte.add_argument("--inspecionar-demo", action="store_true", help="lista campos visíveis da tela sem tocar")
     parser.add_argument("--segundos", type=int, default=150)
     parser.add_argument("--intervalo", type=float, default=2.0)
@@ -472,7 +511,9 @@ def main():
     if not 1 <= args.segundos <= 3600 or not 0.5 <= args.intervalo <= 60:
         parser.error("Use de 1 a 3600 segundos e intervalo de 0,5 a 60 segundos.")
     try:
-        if args.inspecionar_demo:
+        if args.inspecionar_conta:
+            inspecionar_conta(args)
+        elif args.inspecionar_demo:
             inspecionar_demo(args)
         elif args.ao_vivo:
             acompanhar(args)
