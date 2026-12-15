@@ -1,10 +1,12 @@
-"""Diagnóstico do traçado da IQ Option em capturas salvas ou ao vivo. Sem cliques."""
+"""Diagnóstico do traçado da IQ Option em capturas salvas ou ao vivo. Clique demo somente por opção explícita."""
 import argparse
 import json
 import re
 import struct
 import time
-from collections import Counter
+from collections import Counter, deque
+from contextlib import nullcontext
+from xml.etree.ElementTree import ParseError
 from datetime import datetime
 import shutil
 import subprocess
@@ -172,10 +174,90 @@ def checar_chrome(adb):
         raise ValueError("Aguardando o Chrome em primeiro plano.")
 
 
+def ler_painel_demo(captura, leitor):
+    tela, paisagem = leitor.normalizar(captura)
+    leitura = leitor.leitura(tela, {}, paisagem)
+    if (leitura.get("estado") != "LEITURA_OK" or not leitura.get("botoes")
+            or not leitura.get("ativo") or not leitura.get("expiracao")
+            or type(leitura.get("contador_segundos")) is not int
+            or not 0 <= leitura["contador_segundos"] <= 60):
+        raise ValueError("Ativo, vencimento, botões ou contador indisponíveis no gráfico.")
+    return leitura
+
+
+def sequencia_coerente(anterior, atual):
+    instante, painel, _ = atual
+    antes, outro_painel, _ = anterior
+    tempo = instante - antes
+    queda = outro_painel["contador_segundos"] - painel["contador_segundos"]
+    return (
+        painel["ativo"] == outro_painel["ativo"]
+        and painel["expiracao"] == outro_painel["expiracao"]
+        and 0 < tempo <= 20
+        and queda > 0
+        and abs(tempo - queda) <= 3
+    )
+
+
+def candidato_demo(janela):
+    if len(janela) < 5:
+        return None
+    antes, atual = (item[2] for item in list(janela)[-2:])
+    if (antes["estado"] != "PADRAO_VISUAL" or atual["estado"] != "PADRAO_VISUAL"
+            or antes["sentido"] != atual["sentido"]):
+        return None
+    return {"SUBIDA": "ACIMA", "DESCIDA": "ABAIXO"}.get(atual["sentido"])
+
+
+def checagem_demo(adb, leitor, executor, perfil, ordem, ultima, capturar=None):
+    # Confirma a conta no painel de acessibilidade e a janela numa captura nova.
+    capturar = capturar or (lambda: executar(adb + ["exec-out", "screencap", "-p"], timeout=8))
+    serial = adb[2]
+    checar_chrome(adb)
+    inicio = time.monotonic()
+    captura = capturar()
+    painel = ler_painel_demo(captura, leitor)
+    visual = diagnosticar(captura)["julgamento"]
+    esperado = {"ACIMA": "SUBIDA", "ABAIXO": "DESCIDA"}[ordem["direcao"]]
+    if (not sequencia_coerente(ultima, (inicio, painel, visual))
+            or painel["ativo"].strip().casefold() != ordem["ativo"].strip().casefold()
+            or not executor.mesmo_valor(ordem["valor"], painel["valor"])
+            or visual.get("estado") != "PADRAO_VISUAL" or visual.get("sentido") != esperado):
+        raise ValueError("A captura final não manteve o ativo, o vencimento, o valor e a direção.")
+    arvore = executor.ler_tela(serial)
+    x, y = executor.validar_tela(arvore, perfil, ordem)
+    anteriores = {recibo["id"] for recibo in executor.recibos(arvore, perfil)}
+    checar_chrome(adb)
+    agora = time.monotonic()
+    saldo = min(painel["contador_segundos"] - (agora - inicio),
+                ultima[1]["contador_segundos"] - (agora - ultima[0]))
+    if saldo < 12:
+        raise ValueError(f"Janela descartada: somente {saldo:.1f}s úteis.")
+    return x, y, anteriores, saldo
+
+
+def preparar_demo(args):
+    if not (args.ensaio_demo or args.executar_uma_demo):
+        return None
+    try:
+        import aion_leitor_v6 as leitor
+        import aion_visual as executor
+    except ImportError as erro:
+        raise ValueError("O modo demo precisa de aion_leitor_v6.py e aion_visual.py na mesma pasta.") from erro
+    perfil = executor.ler_perfil()
+    if perfil["pacote"] != "com.android.chrome":
+        raise ValueError("O perfil demo precisa corresponder ao Chrome.")
+    executor.dinheiro(args.valor)
+    return leitor, executor, perfil
+
+
 def acompanhar(args):
     adb = ["adb", "-s", dispositivo_adb(args.serial)]
     contagem = Counter()
-    with args.registro.open("a", encoding="utf-8") as registro:
+    janela = deque(maxlen=5)
+    demo = preparar_demo(args)
+    trava = demo[1].trava() if demo else nullcontext()
+    with trava, args.registro.open("a", encoding="utf-8") as registro:
         def emitir(evento, **dados):
             dado = {"hora": datetime.now().astimezone().isoformat(timespec="seconds"),
                     "evento": evento, **dados}
@@ -193,12 +275,42 @@ def acompanhar(args):
                 inicio = time.monotonic()
                 try:
                     checar_chrome(adb)
+                    momento_captura = time.monotonic()
                     captura = executar(adb + ["exec-out", "screencap", "-p"], timeout=8)
                     checar_chrome(adb)
                     resultado = diagnosticar(captura)
                     contagem[resultado["julgamento"]["estado"]] += 1
                     emitir("QUADRO_VISUAL", leitura_s=round(time.monotonic() - inicio, 2), **resultado)
-                except (ValueError, OSError, subprocess.SubprocessError) as erro:
+                    if demo:
+                        leitor, executor, perfil = demo
+                        painel = ler_painel_demo(captura, leitor)
+                        item = (momento_captura, painel, resultado["julgamento"])
+                        if janela and not sequencia_coerente(janela[-1], item):
+                            janela.clear()
+                        janela.append(item)
+                        direcao = candidato_demo(janela)
+                        if direcao:
+                            ordem = {"conta": "DEMO", "ativo": args.ativo,
+                                     "direcao": direcao, "valor": args.valor}
+                            x, y, antigos, saldo = checagem_demo(adb, leitor, executor, perfil, ordem, item)
+                            emitir("DEMO_CONFERIDA", ativo=args.ativo, direcao=direcao,
+                                   segundos_uteis=round(saldo, 2))
+                            if args.executar_uma_demo:
+                                # Depois de tentar enviar, encerra mesmo sem recibo.
+                                emitir("TOQUE_DEMO_TENTATIVA", ativo=args.ativo, direcao=direcao)
+                                try:
+                                    executar(adb + ["shell", "input", "tap", str(x), str(y)], timeout=4)
+                                    recibo = executor.confirmar(adb[2], perfil, ordem, antigos)
+                                    if recibo:
+                                        emitir("ORDEM_DEMO_CONFIRMADA", recibo=recibo["id"],
+                                               ativo=args.ativo, direcao=direcao)
+                                    else:
+                                        emitir("ORDEM_DEMO_SEM_RECIBO", ativo=args.ativo, direcao=direcao)
+                                except (ValueError, OSError, subprocess.SubprocessError, ParseError) as erro:
+                                    emitir("ORDEM_DEMO_SEM_RECIBO", motivo=str(erro))
+                            break
+                except (ValueError, OSError, subprocess.SubprocessError, ParseError) as erro:
+                    janela.clear()
                     contagem["INCONCLUSIVA"] += 1
                     emitir("INCONCLUSIVA", motivo=str(erro))
                 time.sleep(max(0, min(args.intervalo, fim - time.monotonic())))
@@ -218,7 +330,14 @@ def main():
     parser.add_argument("--serial")
     parser.add_argument("--abrir-chrome", action="store_true")
     parser.add_argument("--registro", type=Path, default=Path("aion-leitura-visual.jsonl"))
+    modo = parser.add_mutually_exclusive_group()
+    modo.add_argument("--ensaio-demo", action="store_true", help="só verifica se o toque seria possível")
+    modo.add_argument("--executar-uma-demo", action="store_true", help="permite uma única tentativa na conta demo")
+    parser.add_argument("--ativo", help="nome exato do ativo para o modo demo")
+    parser.add_argument("--valor", help="valor exato exibido no painel demo")
     args = parser.parse_args()
+    if (args.ensaio_demo or args.executar_uma_demo) and not (args.ao_vivo and args.ativo and args.valor):
+        parser.error("O modo demo exige --ao-vivo, --ativo e --valor.")
     if not 1 <= args.segundos <= 3600 or not 0.5 <= args.intervalo <= 60:
         parser.error("Use de 1 a 3600 segundos e intervalo de 0,5 a 60 segundos.")
     try:
