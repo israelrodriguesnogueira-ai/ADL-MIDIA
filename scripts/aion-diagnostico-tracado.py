@@ -357,6 +357,30 @@ def preparar_demo(args):
     return leitor, executor, perfil
 
 
+class SequenciasVisuais:
+    def __init__(self, emitir):
+        self.emitir = emitir
+        self.contagem = Counter()
+        self.sequencia = None
+
+    def observar(self, julgamento, hora):
+        sentido = julgamento.get("sentido") if julgamento.get("estado") == "PADRAO_VISUAL" else None
+        if self.sequencia is not None and self.sequencia["sentido"] != sentido:
+            self.fechar()
+        if sentido is None:
+            return
+        if self.sequencia is None:
+            self.sequencia = {"sentido": sentido, "primeiro_quadro": hora, "quadros": 0}
+        self.sequencia["ultimo_quadro"] = hora
+        self.sequencia["quadros"] += 1
+
+    def fechar(self):
+        if self.sequencia is not None:
+            self.contagem[self.sequencia["sentido"]] += 1
+            self.emitir("CANDIDATO_VISUAL", **self.sequencia)
+            self.sequencia = None
+
+
 def acompanhar(args):
     adb = ["adb", "-s", dispositivo_adb(args.serial)]
     contagem = Counter()
@@ -375,7 +399,9 @@ def acompanhar(args):
             linha = json.dumps(dado, ensure_ascii=False)
             print(linha, flush=True)
             print(linha, file=registro, flush=True)
+            return dado["hora"]
 
+        sequencias = SequenciasVisuais(emitir) if demo is None else None
         emitir("INICIO_LEITURA_VISUAL", duracao_s=args.segundos)
         try:
             if args.abrir_chrome:
@@ -407,7 +433,10 @@ def acompanhar(args):
                     else:
                         resultado = diagnosticar(captura)
                     contagem[resultado["julgamento"]["estado"]] += 1
-                    emitir("QUADRO_VISUAL", leitura_s=round(time.monotonic() - inicio, 2), **resultado)
+                    hora_quadro = emitir("QUADRO_VISUAL", leitura_s=round(time.monotonic() - inicio, 2),
+                                         **resultado)
+                    if sequencias is not None:
+                        sequencias.observar(resultado["julgamento"], hora_quadro)
                     if demo:
                         leitor, executor, perfil = demo
                         if erro_painel is not None:
@@ -462,16 +491,22 @@ def acompanhar(args):
                     emitir("PAINEL_ILEGIVEL", campos=erro.campos)
                 except (ValueError, OSError, subprocess.SubprocessError, ParseError) as erro:
                     janela.clear()
+                    if sequencias is not None:
+                        sequencias.fechar()
                     contagem["INCONCLUSIVA"] += 1
                     emitir("INCONCLUSIVA", motivo=str(erro))
                 time.sleep(max(0, min(args.intervalo, fim - time.monotonic())))
         except KeyboardInterrupt:
             emitir("INTERROMPIDA")
         finally:
+            resumo = {"quadros": dict(contagem)}
+            if sequencias is not None:
+                sequencias.fechar()
+                resumo["candidatos_por_sentido"] = dict(sequencias.contagem)
             if demo:
                 emitir("RESUMO_PAINEL_VISUAL", paineis_legiveis=paineis_legiveis,
                        campos_indisponiveis=dict(campos_indisponiveis))
-            emitir("FIM_LEITURA_VISUAL", quadros=dict(contagem))
+            emitir("FIM_LEITURA_VISUAL", **resumo)
 
 
 def localizar_botoes_visuais(tela, leitor, paisagem=False):
