@@ -247,25 +247,48 @@ def saldo_no_topo(tela, leitor):
     return leitor.moeda(leitor.texto(tela, (1015, 35, 174, 36)))
 
 
-def aguardar_seletor_demo(adb, leitor):
-    fim = time.monotonic() + 60
+def confirmar_demo_na_tela(tela, leitor):
+    aviso = ler_aviso_de_conta(tela, leitor)
+    if aviso == "REAL":
+        return None, "AVISO_CONTA_REAL"
+    saldo = saldo_no_topo(tela, leitor)
+    if aviso == "DEMO":
+        return (saldo, "AVISO_DEMONSTRACAO") if saldo.startswith("$") else (None, "SALDO_ILEGIVEL")
+    saldos = leitor.contas(tela)
+    if set(saldos) != {"REAL", "DEMO"}:
+        return None, "SELETOR_NAO_RECONHECIDO"
+    if not saldo:
+        return None, "SALDO_ILEGIVEL"
+    if saldo.startswith("$") and saldo == saldos["DEMO"] and saldo != saldos["REAL"]:
+        return saldo, "SELETOR"
+    return None, "CONTA_ATIVA_DIFERENTE_OU_AMBIGUA"
+
+
+def aguardar_seletor_demo(adb, leitor, emitir):
+    fim = time.monotonic() + 90
+    estados = Counter()
+    anterior = None
     while time.monotonic() < fim:
         try:
             checar_chrome(adb)
             captura = executar(adb + ["exec-out", "screencap", "-p"], timeout=8)
             checar_chrome(adb)
             tela, paisagem = leitor.normalizar(captura)
-            if not paisagem:
-                saldos = leitor.contas(tela)
-                if set(saldos) == {"REAL", "DEMO"}:
-                    saldo = saldo_no_topo(tela, leitor)
-                    if (saldo.startswith("$") and saldo == saldos["DEMO"]
-                            and saldo != saldos["REAL"]):
-                        return saldo
+            saldo, estado = ((None, "ORIENTACAO_DIFERENTE") if paisagem
+                              else confirmar_demo_na_tela(tela, leitor))
+        except ChromeForaDeFoco:
+            saldo, estado = None, "CHROME_FORA_DE_FOCO"
         except (ValueError, OSError, subprocess.SubprocessError):
-            pass
+            saldo, estado = None, "CAPTURA_OU_OCR_FALHOU"
+        if saldo:
+            return saldo, estado
+        estados[estado] += 1
+        if estado != anterior:
+            emitir("AGUARDANDO_CONTA_DE_PRATICA", motivo=estado)
+            anterior = estado
         time.sleep(1)
-    raise ValueError("Conta de prática não confirmada pelo seletor.")
+    emitir("CONTA_DE_PRATICA_INCONCLUSIVA", motivos=dict(estados))
+    raise ValueError("Conta de prática não confirmada em 90 segundos.")
 
 
 def coordenada_retrato(area, captura):
@@ -346,9 +369,9 @@ def acompanhar(args):
             saldo_demo = None
             if args.executar_demo_visual:
                 print("Abra o seletor de contas no Chrome. Vou conferir a conta de prática.", flush=True)
-                saldo_demo = aguardar_seletor_demo(adb, demo[0])
-                emitir("CONTA_DE_PRATICA_CONFERIDA")
-                print("Feche só o seletor e mantenha o gráfico visível.", flush=True)
+                saldo_demo, origem = aguardar_seletor_demo(adb, demo[0], emitir)
+                emitir("CONTA_DE_PRATICA_CONFERIDA", origem=origem)
+                print("Se o seletor estiver aberto, feche-o e mantenha o gráfico visível.", flush=True)
             fim = time.monotonic() + args.segundos
             while time.monotonic() < fim:
                 inicio = time.monotonic()
@@ -603,6 +626,10 @@ def identificar_aviso_de_conta(captura, leitor):
     tela, paisagem = leitor.normalizar(captura)
     if paisagem:
         tela = leitor.imagem(tela, "-resize", "1536x691!", "png:-")
+    return ler_aviso_de_conta(tela, leitor)
+
+
+def ler_aviso_de_conta(tela, leitor):
     cabecalho = leitor.rotulo(leitor.texto(tela, (284, 536, 410, 34), paisagem=True))
     if cabecalho not in {"SEUTIPODESALDOFOIALTERADO", "SEUTINODESALDOFOIALTERADO"}:
         return None
