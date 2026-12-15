@@ -1,4 +1,4 @@
-"""Diagnóstico do traçado da IQ Option em capturas salvas ou ao vivo. Clique demo somente por opção explícita."""
+"""Diagnóstico visual da IQ Option, com tentativa de operação por opção explícita."""
 import argparse
 import json
 import re
@@ -301,12 +301,12 @@ def coordenada_retrato(area, captura):
     return px, py
 
 
-def checagem_demo_visual(adb, leitor, executor, ordem, ultima, saldo_demo):
+def checagem_visual(adb, leitor, executor, ordem, ultima, saldo_demo):
     checar_chrome(adb)
     inicio = time.monotonic()
     captura = executar(adb + ["exec-out", "screencap", "-p"], timeout=8)
     tela, paisagem = leitor.normalizar(captura)
-    if paisagem or saldo_no_topo(tela, leitor) != saldo_demo:
+    if saldo_demo is not None and (paisagem or saldo_no_topo(tela, leitor) != saldo_demo):
         raise ValueError("A conta de prática da rodada não está confirmada na captura final.")
     painel = ler_painel_demo(captura, leitor)
     visual = diagnosticar(captura)["julgamento"]
@@ -328,15 +328,15 @@ def checagem_demo_visual(adb, leitor, executor, ordem, ultima, saldo_demo):
 
 
 def preparar_demo(args):
-    if not (args.ensaio_demo or args.executar_uma_demo or args.executar_demo_visual):
+    if not (args.ensaio_demo or args.executar_uma_demo or args.executar_demo_visual or args.executar_visual):
         return None
     try:
         import aion_leitor_v6 as leitor
         import aion_visual as executor
     except ImportError as erro:
-        raise ValueError("O modo demo precisa de aion_leitor_v6.py e aion_visual.py na mesma pasta.") from erro
+        raise ValueError("O executor precisa de aion_leitor_v6.py e aion_visual.py na mesma pasta.") from erro
     executor.dinheiro(args.valor)
-    if args.executar_demo_visual:
+    if args.executar_demo_visual or args.executar_visual:
         return leitor, executor, None
     try:
         perfil = executor.ler_perfil()
@@ -352,6 +352,8 @@ def acompanhar(args):
     contagem = Counter()
     janela = deque(maxlen=5)
     demo = preparar_demo(args)
+    modo_visual = args.executar_demo_visual or args.executar_visual
+    evento_toque = "TOQUE_VISUAL" if args.executar_visual else "TOQUE_DEMO"
     trava = demo[1].trava() if demo else nullcontext()
     with trava, args.registro.open("a", encoding="utf-8") as registro:
         def emitir(evento, **dados):
@@ -386,26 +388,30 @@ def acompanhar(args):
                     if demo:
                         leitor, executor, perfil = demo
                         painel = ler_painel_demo(captura, leitor)
+                        if args.executar_visual:
+                            emitir("PAINEL_VISUAL", ativo=painel["ativo"], valor=painel["valor"],
+                                   expiracao=painel["expiracao"], contador_segundos=painel["contador_segundos"])
                         item = (momento_captura, painel, resultado["julgamento"])
                         if janela and not sequencia_coerente(janela[-1], item):
                             janela.clear()
                         janela.append(item)
                         direcao = candidato_demo(janela)
                         if direcao:
-                            ordem = {"conta": "DEMO", "ativo": args.ativo,
-                                     "direcao": direcao, "valor": args.valor}
-                            if args.executar_demo_visual:
-                                x, y, saldo = checagem_demo_visual(adb, leitor, executor, ordem, item, saldo_demo)
-                                emitir("TOQUE_DEMO_TENTATIVA", ativo=args.ativo, direcao=direcao,
+                            ativo = args.ativo or painel["ativo"]
+                            ordem = {"ativo": ativo, "direcao": direcao, "valor": args.valor}
+                            if modo_visual:
+                                x, y, saldo = checagem_visual(adb, leitor, executor, ordem, item, saldo_demo)
+                                emitir(f"{evento_toque}_TENTATIVA", ativo=ativo, direcao=direcao,
                                        valor=args.valor, expiracao=painel["expiracao"],
                                        segundos_uteis=round(saldo, 2))
                                 try:
                                     executar(adb + ["shell", "input", "tap", str(x), str(y)], timeout=4)
                                 except (OSError, subprocess.SubprocessError) as erro:
-                                    emitir("TOQUE_DEMO_INDETERMINADO", motivo=str(erro))
+                                    emitir(f"{evento_toque}_INDETERMINADO", motivo=str(erro))
                                 else:
-                                    emitir("TOQUE_DEMO_ENVIADO", recibo="PENDENTE_DE_HISTORICO")
+                                    emitir(f"{evento_toque}_ENVIADO", recibo="PENDENTE_DE_HISTORICO")
                                 break
+                            ordem["conta"] = "DEMO"
                             x, y, antigos, saldo = checagem_demo(adb, leitor, executor, perfil, ordem, item)
                             emitir("DEMO_CONFERIDA", ativo=args.ativo, direcao=direcao,
                                    segundos_uteis=round(saldo, 2))
@@ -749,11 +755,15 @@ def main():
     modo.add_argument("--executar-uma-demo", action="store_true", help="permite uma única tentativa na conta demo")
     modo.add_argument("--executar-demo-visual", action="store_true",
                       help="permite uma única tentativa por imagem na conta de prática")
-    parser.add_argument("--ativo", help="nome exato do ativo para o modo demo")
-    parser.add_argument("--valor", help="valor exato exibido no painel demo")
+    modo.add_argument("--executar-visual", action="store_true",
+                      help="tenta uma operação na conta aberta, usando o ativo visível por padrão")
+    parser.add_argument("--ativo", help="nome exato do ativo, opcional com --executar-visual")
+    parser.add_argument("--valor", help="valor exato exibido no painel")
     args = parser.parse_args()
     if (args.ensaio_demo or args.executar_uma_demo or args.executar_demo_visual) and not (args.ao_vivo and args.ativo and args.valor):
         parser.error("O modo demo exige --ao-vivo, --ativo e --valor.")
+    if args.executar_visual and not (args.ao_vivo and args.valor):
+        parser.error("--executar-visual exige --ao-vivo e --valor.")
     if not 1 <= args.segundos <= 3600 or not 0.5 <= args.intervalo <= 60:
         parser.error("Use de 1 a 3600 segundos e intervalo de 0,5 a 60 segundos.")
     try:
