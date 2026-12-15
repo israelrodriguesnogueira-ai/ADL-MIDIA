@@ -5,6 +5,7 @@ import re
 import struct
 import time
 from collections import Counter, deque
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from xml.etree.ElementTree import ParseError, fromstring
 from uuid import uuid4
@@ -563,6 +564,52 @@ def inspecionar_conta(args):
                       "motivo": motivo}, ensure_ascii=False))
 
 
+def direcao_no_historico(tela, leitor, y):
+    rgb = leitor.imagem(tela, "-crop", f"26x25+539+{y + 2}", "+repage",
+                       "-alpha", "off", "-depth", "8", "rgb:-")
+    verdes = vermelhos = 0
+    for vermelho, verde, azul in zip(rgb[::3], rgb[1::3], rgb[2::3]):
+        verdes += verde >= 95 and verde > max(vermelho, azul) + 33
+        vermelhos += vermelho >= 112 and vermelho > max(verde, azul) + 38
+    if verdes >= 15 and verdes > 3 * vermelhos:
+        return "ACIMA"
+    if vermelhos >= 15 and vermelhos > 3 * verdes:
+        return "ABAIXO"
+    return None
+
+
+def linha_historico(tela, leitor, y):
+    hora = leitor.texto(tela, (294, y, 55, 30), paisagem=True)
+    if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", hora):
+        return None
+    data = leitor.texto(tela, (294, y + 32, 57, 25), paisagem=True)
+    ativo = leitor.texto(tela, (394, y + 1, 142, 30), paisagem=True)
+    valor = leitor.texto(tela, (567, y, 63, 31), paisagem=True)
+    direcao = direcao_no_historico(tela, leitor, y)
+    if (not re.fullmatch(r"[0-3]?\d [A-Z]{3}", data) or not ativo
+            or not re.fullmatch(r"(?:R\$|\$|€)\s*\d+(?:[.,]\d{1,2})?", valor)
+            or direcao is None):
+        return None
+    return {"data_visivel": data, "hora_visivel": hora, "ativo_visivel": ativo,
+            "ativo_completo": not ativo.endswith((".", "…")),
+            "direcao": direcao, "valor": valor}
+
+
+def ler_historico(captura, leitor):
+    tela, paisagem = leitor.normalizar(captura)
+    if paisagem:
+        tela = leitor.imagem(tela, "-resize", "1536x691!", "png:-")
+    titulo = leitor.rotulo(leitor.texto(tela, (286, 137, 207, 31), paisagem=True))
+    if titulo != "HISTORICODETRADING":
+        raise ValueError("Painel Histórico de trading não reconhecido.")
+    with ThreadPoolExecutor(max_workers=3) as tarefas:
+        linhas = list(tarefas.map(lambda y: linha_historico(tela, leitor, y),
+                                  (287, 372, 457, 542, 627)))
+    registros = [linha for linha in linhas if linha is not None]
+    return {"evento": "INSPECAO_HISTORICO", "registros": registros,
+            "linhas_inconclusivas": len(linhas) - len(registros)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     fonte = parser.add_mutually_exclusive_group(required=True)
@@ -571,6 +618,7 @@ def main():
     fonte.add_argument("--inspecionar-conta", action="store_true", help="identifica a conta ativa pelo seletor ou pelo aviso de alteração")
     fonte.add_argument("--captura-conta", type=Path, help="identifica a conta na imagem salva, sem ADB")
     fonte.add_argument("--captura-botoes", type=Path, help="localiza botões numa captura, sem ADB")
+    fonte.add_argument("--captura-historico", type=Path, help="lê as linhas visíveis do histórico, sem ADB")
     fonte.add_argument("--inspecionar-demo", action="store_true", help="lista campos visíveis da tela sem tocar")
     parser.add_argument("--segundos", type=int, default=150)
     parser.add_argument("--intervalo", type=float, default=2.0)
@@ -588,7 +636,11 @@ def main():
     if not 1 <= args.segundos <= 3600 or not 0.5 <= args.intervalo <= 60:
         parser.error("Use de 1 a 3600 segundos e intervalo de 0,5 a 60 segundos.")
     try:
-        if args.captura_botoes:
+        if args.captura_historico:
+            import aion_leitor_v6 as leitor
+            print(json.dumps(ler_historico(args.captura_historico.read_bytes(), leitor),
+                             ensure_ascii=False, indent=2))
+        elif args.captura_botoes:
             import aion_leitor_v6 as leitor
             tela, paisagem = leitor.normalizar(args.captura_botoes.read_bytes())
             print(json.dumps({"evento": "INSPECAO_BOTOES",
