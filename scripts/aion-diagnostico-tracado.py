@@ -1,6 +1,11 @@
-"""Diagnóstico do traçado da IQ Option em capturas salvas. Sem acesso ao ADB."""
+"""Diagnóstico do traçado da IQ Option em capturas salvas ou ao vivo. Sem cliques."""
 import argparse
 import json
+import re
+import struct
+import time
+from collections import Counter
+from datetime import datetime
 import shutil
 import subprocess
 from pathlib import Path
@@ -9,19 +14,25 @@ from statistics import median
 LARGURA, ALTURA = 1000, 450
 
 
-def renderizar(arquivo):
+def executar(comando, dados=None, timeout=12):
+    return subprocess.run(comando, input=dados, capture_output=True,
+                          check=True, timeout=timeout).stdout
+
+
+def renderizar(captura):
     magick = shutil.which("magick")
     if not magick:
         raise ValueError("O comando magick é necessário.")
-    def executar(*args):
-        return subprocess.run([magick, str(arquivo), *args], capture_output=True,
-                              check=True, timeout=15).stdout
-    largura, altura = map(int, executar("-format", "%w %h", "info:").split())
-    orientacao = ("-rotate", "-90") if altura > largura else ()
-    if not orientacao:
-        raise ValueError("O diagnóstico foi calibrado para a captura do Galaxy em retrato.")
-    rgb = executar(*orientacao, "-resize", f"{LARGURA}x{ALTURA}!", "-alpha", "off",
-                   "-colorspace", "sRGB", "-depth", "8", "rgb:-")
+    if len(captura) < 33 or not captura.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"):
+        raise ValueError("A captura precisa ser um PNG válido.")
+    largura, altura = struct.unpack(">II", captura[16:24])
+    if largura >= altura:
+        raise ValueError("Mantenha o Galaxy em retrato, como nas capturas do teste.")
+    rgb = executar(
+        [magick, "png:-", "-rotate", "-90", "-resize", f"{LARGURA}x{ALTURA}!",
+         "-alpha", "off", "-colorspace", "sRGB", "-depth", "8", "rgb:-"],
+        captura,
+    )
     if len(rgb) != LARGURA * ALTURA * 3:
         raise ValueError("A captura não contém um quadro RGB válido.")
     return rgb
@@ -119,27 +130,107 @@ def julgar_tracado(pontos):
             "referencias_px": [grupos[pico][-1], grupos[vale][-1]]}
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("captura", type=Path)
-    args = parser.parse_args()
-    try:
-        rgb = renderizar(args.captura)
-        ponta = ponta_verde(rgb)
-        pontos, cobertura = seguir_linha(rgb, ponta)
-    except (ValueError, OSError, subprocess.SubprocessError) as erro:
-        print(json.dumps({"estado": "INCONCLUSIVA", "motivo": str(erro)}, ensure_ascii=False))
-        return
+def diagnosticar(captura, incluir_pontos=False):
+    rgb = renderizar(captura)
+    ponta = ponta_verde(rgb)
+    pontos, cobertura = seguir_linha(rgb, ponta)
     alturas = [y for _, y in pontos]
-    print(json.dumps({
-        "estado": "TRACADO_EXTRAIDO", "ponta_px": ponta,
+    resultado = {
+        "estado": "TRACADO_EXTRAIDO",
+        "ponta_px": ponta,
         "amplitude_vertical_px": max(alturas) - min(alturas),
         "variacao_mediana_por_coluna_px": median(abs(a - b) for a, b in zip(alturas, alturas[1:])),
         "cobertura_contraste": round(cobertura, 3),
         "julgamento": julgar_tracado(pontos),
-        "pontos_px": pontos,
-    }, ensure_ascii=False))
+    }
+    if incluir_pontos:
+        resultado["pontos_px"] = pontos
+    return resultado
+
+
+def dispositivo_adb(serial):
+    linhas = executar(["adb", "devices"]).decode(errors="replace").splitlines()
+    conectados = [p[0] for linha in linhas if len(p := linha.split()) >= 2 and p[1] == "device"]
+    if serial is not None:
+        if serial not in conectados:
+            raise ValueError("O Galaxy selecionado não está conectado ao ADB.")
+        return serial
+    if len(conectados) != 1:
+        raise ValueError("Conecte somente um Galaxy ao ADB ou indique --serial.")
+    return conectados[0]
+
+
+def checar_chrome(adb):
+    saida = executar(adb + ["shell", "dumpsys", "window"], timeout=4).decode(errors="replace")
+    foco = re.search(r"mCurrentFocus\s*=\s*Window\{[^\n]*?\bu\d+ ([\w.]+)/", saida)
+    if foco is None:
+        saida = executar(adb + ["shell", "dumpsys", "activity", "activities"],
+                         timeout=4).decode(errors="replace")
+        foco = re.search(r"^\s*(?:topResumedActivity|mResumedActivity|ResumedActivity)\s*[:=]"
+                         r"[^\n]*?\bu\d+ ([\w.]+)/", saida, re.MULTILINE)
+    if foco is None or foco.group(1) != "com.android.chrome":
+        raise ValueError("Aguardando o Chrome em primeiro plano.")
+
+
+def acompanhar(args):
+    adb = ["adb", "-s", dispositivo_adb(args.serial)]
+    contagem = Counter()
+    with args.registro.open("a", encoding="utf-8") as registro:
+        def emitir(evento, **dados):
+            dado = {"hora": datetime.now().astimezone().isoformat(timespec="seconds"),
+                    "evento": evento, **dados}
+            linha = json.dumps(dado, ensure_ascii=False)
+            print(linha, flush=True)
+            print(linha, file=registro, flush=True)
+
+        emitir("INICIO_LEITURA_VISUAL", duracao_s=args.segundos)
+        try:
+            if args.abrir_chrome:
+                executar(adb + ["shell", "am", "start", "-a", "android.intent.action.MAIN",
+                                "-c", "android.intent.category.LAUNCHER", "-p", "com.android.chrome"])
+            fim = time.monotonic() + args.segundos
+            while time.monotonic() < fim:
+                inicio = time.monotonic()
+                try:
+                    checar_chrome(adb)
+                    captura = executar(adb + ["exec-out", "screencap", "-p"], timeout=8)
+                    checar_chrome(adb)
+                    resultado = diagnosticar(captura)
+                    contagem[resultado["julgamento"]["estado"]] += 1
+                    emitir("QUADRO_VISUAL", leitura_s=round(time.monotonic() - inicio, 2), **resultado)
+                except (ValueError, OSError, subprocess.SubprocessError) as erro:
+                    contagem["INCONCLUSIVA"] += 1
+                    emitir("INCONCLUSIVA", motivo=str(erro))
+                time.sleep(max(0, min(args.intervalo, fim - time.monotonic())))
+        except KeyboardInterrupt:
+            emitir("INTERROMPIDA")
+        finally:
+            emitir("FIM_LEITURA_VISUAL", quadros=dict(contagem))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    fonte = parser.add_mutually_exclusive_group(required=True)
+    fonte.add_argument("captura", nargs="?", type=Path)
+    fonte.add_argument("--ao-vivo", action="store_true")
+    parser.add_argument("--segundos", type=int, default=150)
+    parser.add_argument("--intervalo", type=float, default=2.0)
+    parser.add_argument("--serial")
+    parser.add_argument("--abrir-chrome", action="store_true")
+    parser.add_argument("--registro", type=Path, default=Path("aion-leitura-visual.jsonl"))
+    args = parser.parse_args()
+    if not 1 <= args.segundos <= 3600 or not 0.5 <= args.intervalo <= 60:
+        parser.error("Use de 1 a 3600 segundos e intervalo de 0,5 a 60 segundos.")
+    try:
+        if args.ao_vivo:
+            acompanhar(args)
+        else:
+            print(json.dumps(diagnosticar(args.captura.read_bytes(), incluir_pontos=True), ensure_ascii=False))
+    except (ValueError, OSError, subprocess.SubprocessError) as erro:
+        print(json.dumps({"estado": "INCONCLUSIVA", "motivo": str(erro)}, ensure_ascii=False))
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
