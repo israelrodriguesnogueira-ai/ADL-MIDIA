@@ -16,6 +16,12 @@ from pathlib import Path
 from statistics import median
 
 LARGURA, ALTURA = 1000, 450
+INTERVALO_PONTA_AUSENTE_S = 12
+TOLERANCIA_REFERENCIAS_PX = 16
+
+
+class PontaVerdeAusente(ValueError):
+    pass
 
 
 def executar(comando, dados=None, timeout=12):
@@ -51,7 +57,7 @@ def ponta_verde(rgb):
             if g >= 125 and g - max(r, b) >= 38:
                 candidatos.append((g - max(r, b), x, y))
     if len(candidatos) < 3:
-        raise ValueError("Ponta verde do traçado não identificada.")
+        raise PontaVerdeAusente("Ponta verde do traçado não identificada.")
     _, x, y = max(candidatos)
     if any(abs(xx - x) > 15 or abs(yy - y) > 15 for _, xx, yy in candidatos):
         raise ValueError("Mais de uma ponta verde possível.")
@@ -362,23 +368,51 @@ class SequenciasVisuais:
         self.emitir = emitir
         self.contagem = Counter()
         self.sequencia = None
+        self.ponta_ausente = 0
+        self.instante_anterior = None
+        self.referencias_anteriores = None
 
-    def observar(self, julgamento, hora):
+    def perder_ponta(self, instante):
+        if self.sequencia is not None:
+            if instante - self.instante_anterior > INTERVALO_PONTA_AUSENTE_S:
+                self.fechar()
+            else:
+                self.ponta_ausente += 1
+
+    def observar(self, julgamento, hora, instante):
         sentido = julgamento.get("sentido") if julgamento.get("estado") == "PADRAO_VISUAL" else None
         if self.sequencia is not None and self.sequencia["sentido"] != sentido:
             self.fechar()
         if sentido is None:
             return
+        referencias = julgamento.get("referencias_px")
+        if self.ponta_ausente:
+            anteriores = self.referencias_anteriores
+            continua = (
+                instante - self.instante_anterior <= INTERVALO_PONTA_AUSENTE_S
+                and anteriores and referencias and len(anteriores) == len(referencias) == 2
+                and all(max(abs(px - x), abs(py - y)) <= TOLERANCIA_REFERENCIAS_PX
+                        for (px, py), (x, y) in zip(anteriores, referencias))
+            )
+            if continua:
+                self.sequencia["quadros_sem_ponta_entre_leituras"] += self.ponta_ausente
+                self.ponta_ausente = 0
+            else:
+                self.fechar()
         if self.sequencia is None:
-            self.sequencia = {"sentido": sentido, "primeiro_quadro": hora, "quadros": 0}
+            self.sequencia = {"sentido": sentido, "primeiro_quadro": hora, "quadros": 0,
+                              "quadros_sem_ponta_entre_leituras": 0}
         self.sequencia["ultimo_quadro"] = hora
         self.sequencia["quadros"] += 1
+        self.instante_anterior = instante
+        self.referencias_anteriores = referencias
 
     def fechar(self):
         if self.sequencia is not None:
             self.contagem[self.sequencia["sentido"]] += 1
             self.emitir("CANDIDATO_VISUAL", **self.sequencia)
             self.sequencia = None
+            self.ponta_ausente = 0
 
 
 def acompanhar(args):
@@ -436,7 +470,7 @@ def acompanhar(args):
                     hora_quadro = emitir("QUADRO_VISUAL", leitura_s=round(time.monotonic() - inicio, 2),
                                          **resultado)
                     if sequencias is not None:
-                        sequencias.observar(resultado["julgamento"], hora_quadro)
+                        sequencias.observar(resultado["julgamento"], hora_quadro, momento_captura)
                     if demo:
                         leitor, executor, perfil = demo
                         if erro_painel is not None:
@@ -492,7 +526,10 @@ def acompanhar(args):
                 except (ValueError, OSError, subprocess.SubprocessError, ParseError) as erro:
                     janela.clear()
                     if sequencias is not None:
-                        sequencias.fechar()
+                        if isinstance(erro, PontaVerdeAusente):
+                            sequencias.perder_ponta(momento_captura)
+                        else:
+                            sequencias.fechar()
                     contagem["INCONCLUSIVA"] += 1
                     emitir("INCONCLUSIVA", motivo=str(erro))
                 time.sleep(max(0, min(args.intervalo, fim - time.monotonic())))
