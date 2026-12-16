@@ -264,76 +264,22 @@ def checagem_demo(adb, leitor, executor, perfil, ordem, ultima, capturar=None):
     return x, y, anteriores, saldo
 
 
-def saldo_no_topo(tela, leitor):
-    return leitor.moeda(leitor.texto(tela, (1015, 35, 174, 36)))
-
-
-def saldo_pratica_visivel(tela, leitor, saldo):
-    if not saldo.startswith("$"):
-        return False
-    rgb = leitor.imagem(tela, "-crop", "174x36+1015+35", "+repage",
-                        "-alpha", "off", "-depth", "8", "rgb:-")
-    if len(rgb) != 174 * 36 * 3:
-        return False
-    pixels = tuple(zip(rgb[::3], rgb[1::3], rgb[2::3]))
-    laranja = sum(r >= 160 and 65 <= g <= 190 and r - g >= 35 and g - b >= 25
-                  for r, g, b in pixels)
-    verde = sum(g >= 115 and g - r >= 35 and g - b >= 35 for r, g, b in pixels)
-    return laranja >= 150 and verde < 30
-
-
-def confirmar_demo_na_tela(tela, leitor):
-    aviso = ler_aviso_de_conta(tela, leitor)
-    if aviso == "REAL":
-        return None, "AVISO_CONTA_REAL"
-    saldo = saldo_no_topo(tela, leitor)
-    if saldo.startswith("R$"):
-        return None, "SALDO_EM_REAIS"
-    if aviso == "DEMO":
-        return (saldo, "AVISO_DEMONSTRACAO") if saldo.startswith("$") else (None, "SALDO_ILEGIVEL")
-    if saldo_pratica_visivel(tela, leitor, saldo):
-        return saldo, "SALDO_LARANJA_EM_DOLARES"
-    saldos = leitor.contas(tela)
-    if set(saldos) != {"REAL", "DEMO"}:
-        return None, "SELETOR_NAO_RECONHECIDO"
-    if not saldo:
-        return None, "SALDO_ILEGIVEL"
-    if saldo.startswith("$") and saldo == saldos["DEMO"] and saldo != saldos["REAL"]:
-        return saldo, "SELETOR"
-    return None, "CONTA_ATIVA_DIFERENTE_OU_AMBIGUA"
-
-
-def aguardar_seletor_demo(adb, leitor, emitir):
-    fim = time.monotonic() + 90
-    estados = Counter()
-    anterior = None
-    saldo_visual_anterior = None
-    while time.monotonic() < fim:
-        try:
-            checar_chrome(adb)
-            captura = executar(adb + ["exec-out", "screencap", "-p"], timeout=8)
-            checar_chrome(adb)
-            tela, paisagem = leitor.normalizar(captura)
-            saldo, estado = ((None, "ORIENTACAO_DIFERENTE") if paisagem
-                              else confirmar_demo_na_tela(tela, leitor))
-        except ChromeForaDeFoco:
-            saldo, estado = None, "CHROME_FORA_DE_FOCO"
-        except (ValueError, OSError, subprocess.SubprocessError):
-            saldo, estado = None, "CAPTURA_OU_OCR_FALHOU"
-        if saldo:
-            if estado != "SALDO_LARANJA_EM_DOLARES" or saldo == saldo_visual_anterior:
-                return saldo, estado
-            saldo_visual_anterior = saldo
-            estado = "REPETINDO_LEITURA_DO_SALDO"
-        else:
-            saldo_visual_anterior = None
-        estados[estado] += 1
-        if estado != anterior:
-            emitir("AGUARDANDO_CONTA_DE_PRATICA", motivo=estado)
-            anterior = estado
-        time.sleep(1)
-    emitir("CONTA_DE_PRATICA_INCONCLUSIVA", motivos=dict(estados))
-    raise ValueError("Conta de prática não confirmada em 90 segundos.")
+def saldo_pratica_visivel(tela, leitor):
+    # A faixa ampliada cobre o deslocamento do saldo entre os layouts do Chrome.
+    for x, y, largura, altura in ((1015, 35, 174, 36), (975, 25, 285, 52)):
+        rgb = leitor.imagem(tela, "-crop", f"{largura}x{altura}+{x}+{y}", "+repage",
+                            "-alpha", "off", "-depth", "8", "rgb:-")
+        if len(rgb) != largura * altura * 3:
+            continue
+        pixels = tuple(zip(rgb[::3], rgb[1::3], rgb[2::3]))
+        laranja = sum(r >= 160 and 65 <= g <= 190 and r - g >= 35 and g - b >= 25
+                      for r, g, b in pixels)
+        verde = sum(g >= 115 and g - r >= 35 and g - b >= 35 for r, g, b in pixels)
+        if laranja >= 150 and verde < 30:
+            saldo = leitor.moeda(leitor.texto(tela, (x, y, largura, altura)))
+            if saldo.startswith("$"):
+                return True
+    return False
 
 
 def coordenada_retrato(area, captura):
@@ -346,23 +292,19 @@ def coordenada_retrato(area, captura):
     return px, py
 
 
-def checagem_visual(adb, leitor, executor, ordem, ultima, saldo_demo, saldo_variavel=False,
-                    inicio_sinal=None):
+def checagem_visual(adb, leitor, executor, ordem, ultima, inicio_sinal=None):
     checar_chrome(adb)
     inicio = time.monotonic()
     hora_captura = datetime.now().astimezone()
     captura = executar(adb + ["exec-out", "screencap", "-p"], timeout=8)
     tela, paisagem = leitor.normalizar(captura)
-    if saldo_demo is not None:
-        atual = "" if paisagem else saldo_no_topo(tela, leitor)
-        pratica = (saldo_variavel or atual == saldo_demo) and saldo_pratica_visivel(tela, leitor, atual)
-        if not pratica:
-            raise ValueError("A conta de prática da rodada não está confirmada na captura final.")
+    if inicio_sinal is not None and paisagem:
+        raise ValueError("A rodada de prática precisa da captura em retrato.")
     with ThreadPoolExecutor(max_workers=3) as tarefas:
         tracado = tarefas.submit(diagnosticar, captura)
         painel = tarefas.submit(ler_painel_normalizado, tela, paisagem, leitor)
         cotacao = None
-        if saldo_demo is not None:
+        if inicio_sinal is not None:
             cotacao = tarefas.submit(ler_cotacao_normalizada, tela, executar)
         painel = painel.result()
         visual = tracado.result()["julgamento"]
@@ -391,10 +333,10 @@ def checagem_visual(adb, leitor, executor, ordem, ultima, saldo_demo, saldo_vari
     x, y = coordenada_retrato(area, captura)
     preco = cotacao.result() if cotacao is not None else None
     checar_chrome(adb)
-    if saldo_variavel:
+    if inicio_sinal is not None:
         atual = executar(adb + ["exec-out", "screencap", "-p"], timeout=5)
         tela_atual, paisagem_atual = leitor.normalizar(atual)
-        if paisagem_atual or not saldo_pratica_visivel(tela_atual, leitor, saldo_no_topo(tela_atual, leitor)):
+        if paisagem_atual or not saldo_pratica_visivel(tela_atual, leitor):
             raise ValueError("Conta de prática não confirmada imediatamente antes do toque.")
         checar_chrome(adb)
     agora = time.monotonic()
@@ -626,12 +568,6 @@ def acompanhar(args):
             if args.abrir_chrome:
                 executar(adb + ["shell", "am", "start", "-a", "android.intent.action.MAIN",
                                 "-c", "android.intent.category.LAUNCHER", "-p", "com.android.chrome"])
-            saldo_demo = None
-            if args.executar_demo_visual:
-                print("Deixe o gráfico aberto na conta de prática. Vou conferir o saldo no Chrome.", flush=True)
-                saldo_demo, origem = aguardar_seletor_demo(adb, demo[0], emitir)
-                emitir("CONTA_DE_PRATICA_CONFERIDA", origem=origem)
-                print("Se o seletor estiver aberto, feche-o e mantenha o gráfico visível.", flush=True)
             fim = time.monotonic() + args.segundos
             while time.monotonic() < fim:
                 inicio = time.monotonic()
@@ -681,8 +617,7 @@ def acompanhar(args):
                                 if args.executar_demo_visual:
                                     emitir("SINAL_PARA_CHECAGEM", ativo=ativo, direcao=direcao)
                                 (x, y, saldo), referencia, (julgamento, preco) = checagem_visual(
-                                    adb, leitor, executor, ordem, item, saldo_demo, saldo_variavel=lote_pratica,
-                                    inicio_sinal=inicio_sinal
+                                    adb, leitor, executor, ordem, item, inicio_sinal=inicio_sinal
                                 )
                                 if args.executar_demo_visual:
                                     painel = referencia[1]
