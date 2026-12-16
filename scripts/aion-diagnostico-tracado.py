@@ -194,8 +194,7 @@ def checar_chrome(adb):
         raise ChromeForaDeFoco(f"Chrome fora do primeiro plano. Aplicativo detectado: {pacote}.")
 
 
-def ler_painel_demo(captura, leitor):
-    tela, paisagem = leitor.normalizar(captura)
+def ler_painel_normalizado(tela, paisagem, leitor):
     leitura = leitor.leitura(tela, {}, paisagem)
     faltam = list(leitura.get("faltam", ()))
     for campo in ("ativo", "valor", "expiracao", "botoes"):
@@ -207,6 +206,11 @@ def ler_painel_demo(captura, leitor):
     if faltam or leitura.get("estado") != "LEITURA_OK":
         raise PainelIlegivel(faltam or ["painel"])
     return leitura
+
+
+def ler_painel_demo(captura, leitor):
+    tela, paisagem = leitor.normalizar(captura)
+    return ler_painel_normalizado(tela, paisagem, leitor)
 
 
 def sequencia_coerente(anterior, atual):
@@ -326,8 +330,14 @@ def checagem_visual(adb, leitor, executor, ordem, ultima, saldo_demo):
     tela, paisagem = leitor.normalizar(captura)
     if saldo_demo is not None and (paisagem or saldo_no_topo(tela, leitor) != saldo_demo):
         raise ValueError("A conta de prática da rodada não está confirmada na captura final.")
-    painel = ler_painel_demo(captura, leitor)
-    visual = diagnosticar(captura)["julgamento"]
+    with ThreadPoolExecutor(max_workers=3) as tarefas:
+        tracado = tarefas.submit(diagnosticar, captura)
+        painel = tarefas.submit(ler_painel_normalizado, tela, paisagem, leitor)
+        cotacao = None
+        if saldo_demo is not None:
+            cotacao = tarefas.submit(ler_cotacao_normalizada, tela, executar)
+        painel = painel.result()
+        visual = tracado.result()["julgamento"]
     esperado = {"ACIMA": "SUBIDA", "ABAIXO": "DESCIDA"}[ordem["direcao"]]
     if (not sequencia_coerente(ultima, (inicio, painel, visual))
             or painel["ativo"].strip().casefold() != ordem["ativo"].strip().casefold()
@@ -336,13 +346,14 @@ def checagem_visual(adb, leitor, executor, ordem, ultima, saldo_demo):
         raise ValueError("A captura final não manteve o ativo, o vencimento, o valor e a direção.")
     botoes = localizar_botoes_visuais(tela, leitor)
     x, y = coordenada_retrato(botoes[ordem["direcao"]], captura)
+    preco = cotacao.result() if cotacao is not None else None
     checar_chrome(adb)
     agora = time.monotonic()
     saldo = min(painel["contador_segundos"] - (agora - inicio),
                 ultima[1]["contador_segundos"] - (agora - ultima[0]))
     if saldo < 12:
         raise ValueError(f"Janela descartada: somente {saldo:.1f}s úteis.")
-    return (x, y, saldo), (tela, painel, hora_captura)
+    return (x, y, saldo), (tela, painel, hora_captura), (visual, preco)
 
 
 def preparar_demo(args):
@@ -528,10 +539,10 @@ def acompanhar(args):
     janela = deque(maxlen=5)
     demo = preparar_demo(args)
     modo_visual = args.executar_demo_visual or args.executar_visual or args.medir_desfecho
-    minimo_quadros = 3 if args.executar_visual or args.medir_desfecho else 5
+    minimo_quadros = 3 if modo_visual else 5
     evento_toque = "TOQUE_VISUAL" if args.executar_visual else "TOQUE_DEMO"
     trava = demo[1].trava() if demo and not args.medir_desfecho else nullcontext()
-    paralela = args.executar_visual or args.medir_desfecho
+    paralela = modo_visual
     analise_paralela = ThreadPoolExecutor(max_workers=1) if paralela else nullcontext()
     campos_indisponiveis = Counter()
     paineis_legiveis = 0
@@ -599,7 +610,7 @@ def acompanhar(args):
                             ativo = args.ativo or painel["ativo"]
                             ordem = {"ativo": ativo, "direcao": direcao, "valor": args.valor or painel["valor"]}
                             if modo_visual:
-                                (x, y, saldo), referencia = checagem_visual(
+                                (x, y, saldo), referencia, (julgamento, preco) = checagem_visual(
                                     adb, leitor, executor, ordem, item, saldo_demo
                                 )
                                 if args.medir_desfecho:
@@ -611,15 +622,26 @@ def acompanhar(args):
                                     else:
                                         break
                                     continue
-                                emitir(f"{evento_toque}_TENTATIVA", ativo=ativo, direcao=direcao,
+                                dados_previsao = {}
+                                if args.executar_demo_visual:
+                                    dados_previsao["previsao_id"] = uuid4().hex
+                                    emitir("PREVISAO_DEMO_REGISTRADA", **dados_previsao, ativo=ativo,
+                                           direcao=direcao, valor=ordem["valor"],
+                                           expiracao=painel["expiracao"], cotacao_observada=preco,
+                                           hora_captura=referencia[2].isoformat(timespec="milliseconds"),
+                                           referencias_px=julgamento["referencias_px"],
+                                           ruido_px=julgamento["ruido_px"],
+                                           quadros_coerentes=len(janela))
+                                emitir(f"{evento_toque}_TENTATIVA", **dados_previsao, ativo=ativo, direcao=direcao,
                                        valor=args.valor, expiracao=painel["expiracao"],
                                        segundos_uteis=round(saldo, 2))
                                 try:
                                     executar(adb + ["shell", "input", "tap", str(x), str(y)], timeout=4)
                                 except (OSError, subprocess.SubprocessError) as erro:
-                                    emitir(f"{evento_toque}_INDETERMINADO", motivo=str(erro))
+                                    emitir(f"{evento_toque}_INDETERMINADO", **dados_previsao, motivo=str(erro))
                                 else:
-                                    emitir(f"{evento_toque}_ENVIADO", recibo="PENDENTE_DE_HISTORICO")
+                                    emitir(f"{evento_toque}_ENVIADO", **dados_previsao,
+                                           recibo="PENDENTE_DE_HISTORICO")
                                 break
                             ordem["conta"] = "DEMO"
                             x, y, antigos, saldo = checagem_demo(adb, leitor, executor, perfil, ordem, item)
