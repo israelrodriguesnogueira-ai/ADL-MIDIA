@@ -346,7 +346,8 @@ def coordenada_retrato(area, captura):
     return px, py
 
 
-def checagem_visual(adb, leitor, executor, ordem, ultima, saldo_demo, saldo_variavel=False):
+def checagem_visual(adb, leitor, executor, ordem, ultima, saldo_demo, saldo_variavel=False,
+                    inicio_sinal=None):
     checar_chrome(adb)
     inicio = time.monotonic()
     hora_captura = datetime.now().astimezone()
@@ -366,13 +367,28 @@ def checagem_visual(adb, leitor, executor, ordem, ultima, saldo_demo, saldo_vari
         painel = painel.result()
         visual = tracado.result()["julgamento"]
     esperado = {"ACIMA": "SUBIDA", "ABAIXO": "DESCIDA"}[ordem["direcao"]]
-    if (not sequencia_coerente(ultima, (inicio, painel, visual))
-            or painel["ativo"].strip().casefold() != ordem["ativo"].strip().casefold()
-            or not executor.mesmo_valor(ordem["valor"], painel["valor"])
-            or visual.get("estado") != "PADRAO_VISUAL" or visual.get("sentido") != esperado):
-        raise ValueError("A captura final não manteve o ativo, o vencimento, o valor e a direção.")
-    botoes = localizar_botoes_visuais(tela, leitor)
-    x, y = coordenada_retrato(botoes[ordem["direcao"]], captura)
+    if painel["ativo"].strip().casefold() != ordem["ativo"].strip().casefold():
+        raise ValueError("O ativo visível mudou antes do toque.")
+    if not executor.mesmo_valor(ordem["valor"], painel["valor"]):
+        raise ValueError("O valor visível difere do valor configurado.")
+    if visual.get("estado") != "PADRAO_VISUAL" or visual.get("sentido") != esperado:
+        raise ValueError("A direção do sinal deixou de ser confirmada na captura final.")
+    if inicio_sinal is None:
+        if not sequencia_coerente(ultima, (inicio, painel, visual)):
+            raise ValueError("O vencimento ou a sequência do contador mudou.")
+        area = localizar_botoes_visuais(tela, leitor)[ordem["direcao"]]
+    else:
+        if painel["contador_segundos"] + inicio - inicio_sinal > 62:
+            raise ValueError("O sinal pode ter começado na janela anterior.")
+        areas = []
+        for _, _, _, acima, abaixo, _ in leitor.PAINEIS[False]:
+            if ("ACIMA" in leitor.texto(tela, acima, paisagem=True)
+                    and "ABAIXO" in leitor.texto(tela, abaixo, paisagem=True)):
+                areas.append(acima if ordem["direcao"] == "ACIMA" else abaixo)
+        if len(areas) != 1:
+            raise ValueError("Posição dos botões Acima e Abaixo inconclusiva.")
+        area = areas[0]
+    x, y = coordenada_retrato(area, captura)
     preco = cotacao.result() if cotacao is not None else None
     checar_chrome(adb)
     if saldo_variavel:
@@ -382,8 +398,9 @@ def checagem_visual(adb, leitor, executor, ordem, ultima, saldo_demo, saldo_vari
             raise ValueError("Conta de prática não confirmada imediatamente antes do toque.")
         checar_chrome(adb)
     agora = time.monotonic()
-    saldo = min(painel["contador_segundos"] - (agora - inicio),
-                ultima[1]["contador_segundos"] - (agora - ultima[0]))
+    saldo = painel["contador_segundos"] - (agora - inicio)
+    if inicio_sinal is None:
+        saldo = min(saldo, ultima[1]["contador_segundos"] - (agora - ultima[0]))
     if saldo < 12:
         raise ValueError(f"Janela descartada: somente {saldo:.1f}s úteis.")
     return (x, y, saldo), (tela, painel, hora_captura), (visual, preco)
@@ -586,7 +603,7 @@ def acompanhar(args):
     minimo_quadros = 3 if modo_visual else 5
     evento_toque = "TOQUE_VISUAL" if args.executar_visual else "TOQUE_DEMO"
     trava = demo[1].trava() if demo and not args.medir_desfecho else nullcontext()
-    paralela = modo_visual
+    paralela = modo_visual and not args.executar_demo_visual
     analise_paralela = ThreadPoolExecutor(max_workers=1) if paralela else nullcontext()
     campos_indisponiveis = Counter()
     paineis_legiveis = 0
@@ -643,24 +660,33 @@ def acompanhar(args):
                         leitor, executor, perfil = demo
                         if erro_painel is not None:
                             raise erro_painel
-                        if painel is None:
+                        if painel is None and not args.executar_demo_visual:
                             painel = ler_painel_demo(captura, leitor)
-                        paineis_legiveis += 1
+                        if painel is not None:
+                            paineis_legiveis += 1
                         if paralela:
                             emitir("PAINEL_VISUAL", ativo=painel["ativo"], valor=painel["valor"],
                                    expiracao=painel["expiracao"], contador_segundos=painel["contador_segundos"])
                         item = (momento_captura, painel, resultado["julgamento"])
-                        if janela and not sequencia_coerente(janela[-1], item):
+                        if janela and (momento_captura - janela[-1][0] > 8 if args.executar_demo_visual
+                                       else not sequencia_coerente(janela[-1], item)):
                             janela.clear()
                         janela.append(item)
                         direcao = candidato_demo(janela, minimo_quadros=minimo_quadros)
                         if direcao:
                             ativo = args.ativo or painel["ativo"]
                             ordem = {"ativo": ativo, "direcao": direcao, "valor": args.valor or painel["valor"]}
+                            inicio_sinal = janela[0][0] if args.executar_demo_visual else None
                             if modo_visual:
+                                if args.executar_demo_visual:
+                                    emitir("SINAL_PARA_CHECAGEM", ativo=ativo, direcao=direcao)
                                 (x, y, saldo), referencia, (julgamento, preco) = checagem_visual(
-                                    adb, leitor, executor, ordem, item, saldo_demo, saldo_variavel=lote_pratica
+                                    adb, leitor, executor, ordem, item, saldo_demo, saldo_variavel=lote_pratica,
+                                    inicio_sinal=inicio_sinal
                                 )
+                                if args.executar_demo_visual:
+                                    painel = referencia[1]
+                                    paineis_legiveis += 1
                                 if args.medir_desfecho:
                                     try:
                                         medir_desfecho(adb, leitor, referencia, direcao, emitir)
