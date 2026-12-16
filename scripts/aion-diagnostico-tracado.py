@@ -264,7 +264,7 @@ def checagem_demo(adb, leitor, executor, perfil, ordem, ultima, capturar=None):
     return x, y, anteriores, saldo
 
 
-def saldo_pratica_visivel(tela, leitor):
+def conta_visivel(tela, leitor):
     # A faixa ampliada cobre o deslocamento do saldo entre os layouts do Chrome.
     for x, y, largura, altura in ((1015, 35, 174, 36), (975, 25, 285, 52)):
         rgb = leitor.imagem(tela, "-crop", f"{largura}x{altura}+{x}+{y}", "+repage",
@@ -275,11 +275,13 @@ def saldo_pratica_visivel(tela, leitor):
         laranja = sum(r >= 160 and 65 <= g <= 190 and r - g >= 35 and g - b >= 25
                       for r, g, b in pixels)
         verde = sum(g >= 115 and g - r >= 35 and g - b >= 35 for r, g, b in pixels)
-        if laranja >= 150 and verde < 30:
+        if (laranja >= 150 and verde < 30) or (verde >= 150 and laranja < 30):
             saldo = leitor.moeda(leitor.texto(tela, (x, y, largura, altura)))
-            if saldo.startswith("$"):
-                return True
-    return False
+            if laranja >= 150 and saldo.startswith("$"):
+                return "DEMO"
+            if verde >= 150 and saldo.startswith("R$"):
+                return "REAL"
+    return None
 
 
 def coordenada_retrato(area, captura):
@@ -292,14 +294,14 @@ def coordenada_retrato(area, captura):
     return px, py
 
 
-def checagem_visual(adb, leitor, executor, ordem, ultima, inicio_sinal=None):
+def checagem_visual(adb, leitor, executor, ordem, ultima, inicio_sinal=None, conta_esperada=None):
     checar_chrome(adb)
     inicio = time.monotonic()
     hora_captura = datetime.now().astimezone()
     captura = executar(adb + ["exec-out", "screencap", "-p"], timeout=8)
     tela, paisagem = leitor.normalizar(captura)
     if inicio_sinal is not None and paisagem:
-        raise ValueError("A rodada de prática precisa da captura em retrato.")
+        raise ValueError("A execução visual precisa da captura em retrato.")
     with ThreadPoolExecutor(max_workers=3) as tarefas:
         tracado = tarefas.submit(diagnosticar, captura)
         painel = tarefas.submit(ler_painel_normalizado, tela, paisagem, leitor)
@@ -333,11 +335,12 @@ def checagem_visual(adb, leitor, executor, ordem, ultima, inicio_sinal=None):
     x, y = coordenada_retrato(area, captura)
     preco = cotacao.result() if cotacao is not None else None
     checar_chrome(adb)
-    if inicio_sinal is not None:
+    if conta_esperada is not None:
         atual = executar(adb + ["exec-out", "screencap", "-p"], timeout=5)
         tela_atual, paisagem_atual = leitor.normalizar(atual)
-        if paisagem_atual or not saldo_pratica_visivel(tela_atual, leitor):
-            raise ValueError("Conta de prática não confirmada imediatamente antes do toque.")
+        conta = None if paisagem_atual else conta_visivel(tela_atual, leitor)
+        if conta != conta_esperada:
+            raise ValueError(f"Conta esperada {conta_esperada}, conta visível {conta or 'INCONCLUSIVA'}.")
         checar_chrome(adb)
     agora = time.monotonic()
     saldo = painel["contador_segundos"] - (agora - inicio)
@@ -350,7 +353,7 @@ def checagem_visual(adb, leitor, executor, ordem, ultima, inicio_sinal=None):
 
 def preparar_demo(args):
     if not (args.ensaio_demo or args.executar_uma_demo or args.executar_demo_visual
-            or args.executar_visual or args.medir_desfecho):
+            or args.executar_real_visual or args.executar_visual or args.medir_desfecho):
         return None
     try:
         import aion_leitor_v6 as leitor
@@ -358,8 +361,12 @@ def preparar_demo(args):
     except ImportError as erro:
         raise ValueError("O executor precisa de aion_leitor_v6.py e aion_visual.py na mesma pasta.") from erro
     if not args.medir_desfecho or args.valor is not None:
-        executor.dinheiro(args.valor)
-    if args.executar_demo_visual or args.executar_visual or args.medir_desfecho:
+        moeda, numero = executor.dinheiro(args.valor)
+        if args.executar_real_visual:
+            if moeda not in ("", "BRL"):
+                raise ValueError("A rodada na Conta Real exige um valor em reais.")
+            args.valor = str(numero)
+    if args.executar_demo_visual or args.executar_real_visual or args.executar_visual or args.medir_desfecho:
         return leitor, executor, None
     try:
         perfil = executor.ler_perfil()
@@ -541,15 +548,20 @@ def acompanhar(args):
     contagem = Counter()
     janela = deque(maxlen=5)
     demo = preparar_demo(args)
-    modo_visual = args.executar_demo_visual or args.executar_visual or args.medir_desfecho
+    conta_execucao = None
+    if args.executar_demo_visual:
+        conta_execucao = "DEMO"
+    elif args.executar_real_visual:
+        conta_execucao = "REAL"
+    modo_visual = conta_execucao is not None or args.executar_visual or args.medir_desfecho
     minimo_quadros = 3 if modo_visual else 5
-    evento_toque = "TOQUE_VISUAL" if args.executar_visual else "TOQUE_DEMO"
+    evento_toque = f"TOQUE_{conta_execucao or 'VISUAL'}"
     trava = demo[1].trava() if demo and not args.medir_desfecho else nullcontext()
-    paralela = modo_visual and not args.executar_demo_visual
+    paralela = modo_visual and conta_execucao is None
     analise_paralela = ThreadPoolExecutor(max_workers=1) if paralela else nullcontext()
     campos_indisponiveis = Counter()
     paineis_legiveis = 0
-    lote_pratica = args.executar_demo_visual and args.tentativas > 1
+    lote_visual = conta_execucao is not None and args.tentativas > 1
     tentativas = 0
     toques_enviados = 0
     desfechos = Counter()
@@ -596,7 +608,7 @@ def acompanhar(args):
                         leitor, executor, perfil = demo
                         if erro_painel is not None:
                             raise erro_painel
-                        if painel is None and not args.executar_demo_visual:
+                        if painel is None and conta_execucao is None:
                             painel = ler_painel_demo(captura, leitor)
                         if painel is not None:
                             paineis_legiveis += 1
@@ -604,7 +616,7 @@ def acompanhar(args):
                             emitir("PAINEL_VISUAL", ativo=painel["ativo"], valor=painel["valor"],
                                    expiracao=painel["expiracao"], contador_segundos=painel["contador_segundos"])
                         item = (momento_captura, painel, resultado["julgamento"])
-                        if janela and (momento_captura - janela[-1][0] > 8 if args.executar_demo_visual
+                        if janela and (momento_captura - janela[-1][0] > 8 if conta_execucao is not None
                                        else not sequencia_coerente(janela[-1], item)):
                             janela.clear()
                         janela.append(item)
@@ -612,14 +624,15 @@ def acompanhar(args):
                         if direcao:
                             ativo = args.ativo or painel["ativo"]
                             ordem = {"ativo": ativo, "direcao": direcao, "valor": args.valor or painel["valor"]}
-                            inicio_sinal = janela[0][0] if args.executar_demo_visual else None
+                            inicio_sinal = janela[0][0] if conta_execucao is not None else None
                             if modo_visual:
-                                if args.executar_demo_visual:
-                                    emitir("SINAL_PARA_CHECAGEM", ativo=ativo, direcao=direcao)
+                                if conta_execucao is not None:
+                                    emitir("SINAL_PARA_CHECAGEM", conta=conta_execucao, ativo=ativo, direcao=direcao)
                                 (x, y, saldo), referencia, (julgamento, preco) = checagem_visual(
-                                    adb, leitor, executor, ordem, item, inicio_sinal=inicio_sinal
+                                    adb, leitor, executor, ordem, item,
+                                    inicio_sinal=inicio_sinal, conta_esperada=conta_execucao
                                 )
-                                if args.executar_demo_visual:
+                                if conta_execucao is not None:
                                     painel = referencia[1]
                                     paineis_legiveis += 1
                                 if args.medir_desfecho:
@@ -633,15 +646,16 @@ def acompanhar(args):
                                     continue
                                 dados_previsao = {}
                                 vencimento = None
-                                if lote_pratica:
+                                if lote_visual:
                                     vencimento = vencimento_capturado(painel["expiracao"], referencia[2])
                                     if datetime.now().astimezone() >= vencimento:
                                         raise ValueError("O vencimento já passou antes do toque.")
                                     dados_previsao["tentativa"] = tentativas + 1
-                                if args.executar_demo_visual:
+                                if conta_execucao is not None:
                                     dados_previsao["previsao_id"] = uuid4().hex
-                                    emitir("PREVISAO_DEMO_REGISTRADA", **dados_previsao, ativo=ativo,
+                                    emitir(f"PREVISAO_{conta_execucao}_REGISTRADA", **dados_previsao, ativo=ativo,
                                            direcao=direcao, valor=ordem["valor"],
+                                           moeda="BRL" if conta_execucao == "REAL" else "USD",
                                            expiracao=painel["expiracao"], cotacao_observada=preco,
                                            hora_captura=referencia[2].isoformat(timespec="milliseconds"),
                                            referencias_px=julgamento["referencias_px"],
@@ -660,7 +674,7 @@ def acompanhar(args):
                                     toques_enviados += 1
                                     emitir(f"{evento_toque}_ENVIADO", **dados_previsao,
                                            recibo="PENDENTE_DE_HISTORICO")
-                                if not lote_pratica:
+                                if not lote_visual:
                                     break
                                 estado = observar_cotacao_final(
                                     adb, leitor, ativo, julgamento["sentido"], preco, vencimento,
@@ -713,8 +727,9 @@ def acompanhar(args):
             if demo:
                 emitir("RESUMO_PAINEL_VISUAL", paineis_legiveis=paineis_legiveis,
                        campos_indisponiveis=dict(campos_indisponiveis))
-            if lote_pratica:
-                emitir("RESUMO_RODADA_PRATICA", limite=args.tentativas, tentativas=tentativas,
+            if lote_visual:
+                conta_resumo = "PRATICA" if conta_execucao == "DEMO" else "REAL"
+                emitir(f"RESUMO_RODADA_{conta_resumo}", limite=args.tentativas, tentativas=tentativas,
                        toques_enviados=toques_enviados, desfechos_observados=dict(desfechos),
                        confirmacao_ordens="HISTORICO_DE_TRADING")
             emitir("FIM_LEITURA_VISUAL", **resumo)
@@ -1035,6 +1050,8 @@ def main():
     modo.add_argument("--executar-uma-demo", action="store_true", help="permite uma única tentativa na conta demo")
     modo.add_argument("--executar-demo-visual", action="store_true",
                       help="permite tentativa por imagem na conta de prática")
+    modo.add_argument("--executar-real-visual", action="store_true",
+                      help="executa na Conta Real em reais, usando o gráfico do Chrome")
     modo.add_argument("--executar-visual", action="store_true",
                       help="tenta uma operação na conta aberta, usando o ativo visível por padrão")
     modo.add_argument("--medir-desfecho", action="store_true",
@@ -1042,16 +1059,20 @@ def main():
     parser.add_argument("--ativo", help="nome exato do ativo")
     parser.add_argument("--valor", help="valor exato exibido no painel")
     parser.add_argument("--tentativas", type=int, default=1,
-                        help="limite de tentativas em uma rodada da conta de prática")
+                        help="limite de tentativas em uma rodada visual")
     args = parser.parse_args()
     if (args.ensaio_demo or args.executar_uma_demo or args.executar_demo_visual) and not (args.ao_vivo and args.ativo and args.valor):
         parser.error("O modo demo exige --ao-vivo, --ativo e --valor.")
     if args.executar_visual and not (args.ao_vivo and args.valor):
         parser.error("--executar-visual exige --ao-vivo e --valor.")
+    if args.executar_real_visual and not (args.ao_vivo and args.ativo and args.valor):
+        parser.error("--executar-real-visual exige --ao-vivo, --ativo e --valor em reais.")
     if args.medir_desfecho and not (args.ao_vivo and args.ativo):
         parser.error("--medir-desfecho exige --ao-vivo e --ativo.")
-    if not 1 <= args.tentativas <= 10 or (args.tentativas > 1 and not args.executar_demo_visual):
-        parser.error("Use de 1 a 10 tentativas. Rodadas acima de uma exigem --executar-demo-visual.")
+    if not 1 <= args.tentativas <= 10 or (args.tentativas > 1 and not (
+        args.executar_demo_visual or args.executar_real_visual
+    )):
+        parser.error("Use de 1 a 10 tentativas. Rodadas acima de uma exigem um modo com conta explícita.")
     if not 1 <= args.segundos <= 3600 or not 0.5 <= args.intervalo <= 60:
         parser.error("Use de 1 a 3600 segundos e intervalo de 0,5 a 60 segundos.")
     try:
