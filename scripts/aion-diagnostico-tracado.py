@@ -268,6 +268,20 @@ def saldo_no_topo(tela, leitor):
     return leitor.moeda(leitor.texto(tela, (1015, 35, 174, 36)))
 
 
+def saldo_pratica_visivel(tela, leitor, saldo):
+    if not saldo.startswith("$"):
+        return False
+    rgb = leitor.imagem(tela, "-crop", "174x36+1015+35", "+repage",
+                        "-alpha", "off", "-depth", "8", "rgb:-")
+    if len(rgb) != 174 * 36 * 3:
+        return False
+    pixels = tuple(zip(rgb[::3], rgb[1::3], rgb[2::3]))
+    laranja = sum(r >= 160 and 65 <= g <= 190 and r - g >= 35 and g - b >= 25
+                  for r, g, b in pixels)
+    verde = sum(g >= 115 and g - r >= 35 and g - b >= 35 for r, g, b in pixels)
+    return laranja >= 150 and verde < 30
+
+
 def confirmar_demo_na_tela(tela, leitor):
     aviso = ler_aviso_de_conta(tela, leitor)
     if aviso == "REAL":
@@ -322,14 +336,17 @@ def coordenada_retrato(area, captura):
     return px, py
 
 
-def checagem_visual(adb, leitor, executor, ordem, ultima, saldo_demo):
+def checagem_visual(adb, leitor, executor, ordem, ultima, saldo_demo, saldo_variavel=False):
     checar_chrome(adb)
     inicio = time.monotonic()
     hora_captura = datetime.now().astimezone()
     captura = executar(adb + ["exec-out", "screencap", "-p"], timeout=8)
     tela, paisagem = leitor.normalizar(captura)
-    if saldo_demo is not None and (paisagem or saldo_no_topo(tela, leitor) != saldo_demo):
-        raise ValueError("A conta de prática da rodada não está confirmada na captura final.")
+    if saldo_demo is not None:
+        atual = "" if paisagem else saldo_no_topo(tela, leitor)
+        pratica = (saldo_pratica_visivel(tela, leitor, atual) if saldo_variavel else atual == saldo_demo)
+        if not pratica:
+            raise ValueError("A conta de prática da rodada não está confirmada na captura final.")
     with ThreadPoolExecutor(max_workers=3) as tarefas:
         tracado = tarefas.submit(diagnosticar, captura)
         painel = tarefas.submit(ler_painel_normalizado, tela, paisagem, leitor)
@@ -348,6 +365,12 @@ def checagem_visual(adb, leitor, executor, ordem, ultima, saldo_demo):
     x, y = coordenada_retrato(botoes[ordem["direcao"]], captura)
     preco = cotacao.result() if cotacao is not None else None
     checar_chrome(adb)
+    if saldo_variavel:
+        atual = executar(adb + ["exec-out", "screencap", "-p"], timeout=5)
+        tela_atual, paisagem_atual = leitor.normalizar(atual)
+        if paisagem_atual or not saldo_pratica_visivel(tela_atual, leitor, saldo_no_topo(tela_atual, leitor)):
+            raise ValueError("Conta de prática não confirmada imediatamente antes do toque.")
+        checar_chrome(adb)
     agora = time.monotonic()
     saldo = min(painel["contador_segundos"] - (agora - inicio),
                 ultima[1]["contador_segundos"] - (agora - ultima[0]))
@@ -483,23 +506,33 @@ def ler_cotacao_normalizada(base, rodar):
     return leituras.pop()
 
 
-def medir_desfecho(adb, leitor, referencia, direcao, emitir):
-    tela, painel, hora_captura = referencia
-    ativo_esperado = painel["ativo"]
-    sentido = {"ACIMA": "SUBIDA", "ABAIXO": "DESCIDA"}[direcao]
-    hora, minuto = map(int, painel["expiracao"].split(":"))
+def vencimento_capturado(expiracao, hora_captura):
+    hora, minuto = map(int, expiracao.split(":"))
     vencimento = hora_captura.replace(hour=hora, minute=minuto, second=0, microsecond=0)
     if vencimento <= hora_captura:
         vencimento += timedelta(days=1)
     segundos = (vencimento - hora_captura).total_seconds()
     if not 0 < segundos <= 120:
         raise ValueError("Vencimento fora dos próximos 120 segundos no relógio do Galaxy.")
+    return vencimento
+
+
+def medir_desfecho(adb, leitor, referencia, direcao, emitir):
+    tela, painel, hora_captura = referencia
+    ativo_esperado = painel["ativo"]
+    sentido = {"ACIMA": "SUBIDA", "ABAIXO": "DESCIDA"}[direcao]
+    vencimento = vencimento_capturado(painel["expiracao"], hora_captura)
     entrada = ler_cotacao_normalizada(tela, executar)
     if datetime.now().astimezone() >= vencimento:
         raise ValueError("A leitura da cotação inicial terminou após o vencimento.")
     emitir("SINAL_EM_OBSERVACAO", ativo=ativo_esperado, sentido=sentido, cotacao_inicial=entrada,
            hora_captura=hora_captura.isoformat(timespec="milliseconds"),
            vencimento=vencimento.isoformat(timespec="seconds"))
+    observar_cotacao_final(adb, leitor, ativo_esperado, sentido, entrada, vencimento, emitir)
+
+
+def observar_cotacao_final(adb, leitor, ativo_esperado, sentido, entrada, vencimento,
+                         emitir, **identificacao):
     limite = vencimento + timedelta(seconds=5)
     while (espera := (vencimento - datetime.now().astimezone()).total_seconds()) > 0:
         time.sleep(min(espera, 5))
@@ -523,14 +556,15 @@ def medir_desfecho(adb, leitor, referencia, direcao, emitir):
             estado = "EMPATE" if not diferenca else (
                 "DIRECAO_CONFIRMADA" if (diferenca > 0) == (sentido == "SUBIDA") else "DIRECAO_CONTRARIA"
             )
-            emitir("DESFECHO_OBSERVADO", ativo=ativo_esperado, sentido=sentido, estado=estado,
+            emitir("DESFECHO_OBSERVADO", **identificacao, ativo=ativo_esperado, sentido=sentido, estado=estado,
                    cotacao_inicial=entrada, cotacao_final=saida,
                    segundos_apos_vencimento=round((hora_final - vencimento).total_seconds(), 3))
-            return
+            return estado
         except (ValueError, OSError, subprocess.SubprocessError) as erro:
             motivo = str(erro)
             time.sleep(0.2)
-    emitir("DESFECHO_INCONCLUSIVO", ativo=ativo_esperado, motivo=motivo)
+    emitir("DESFECHO_INCONCLUSIVO", **identificacao, ativo=ativo_esperado, motivo=motivo)
+    return "INCONCLUSIVO"
 
 
 def acompanhar(args):
@@ -546,6 +580,10 @@ def acompanhar(args):
     analise_paralela = ThreadPoolExecutor(max_workers=1) if paralela else nullcontext()
     campos_indisponiveis = Counter()
     paineis_legiveis = 0
+    lote_pratica = args.executar_demo_visual and args.tentativas > 1
+    tentativas = 0
+    toques_enviados = 0
+    desfechos = Counter()
     with trava, analise_paralela as analise, args.registro.open("a", encoding="utf-8") as registro:
         def emitir(evento, **dados):
             dado = {"hora": datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -611,7 +649,7 @@ def acompanhar(args):
                             ordem = {"ativo": ativo, "direcao": direcao, "valor": args.valor or painel["valor"]}
                             if modo_visual:
                                 (x, y, saldo), referencia, (julgamento, preco) = checagem_visual(
-                                    adb, leitor, executor, ordem, item, saldo_demo
+                                    adb, leitor, executor, ordem, item, saldo_demo, saldo_variavel=lote_pratica
                                 )
                                 if args.medir_desfecho:
                                     try:
@@ -623,6 +661,12 @@ def acompanhar(args):
                                         break
                                     continue
                                 dados_previsao = {}
+                                vencimento = None
+                                if lote_pratica:
+                                    vencimento = vencimento_capturado(painel["expiracao"], referencia[2])
+                                    if datetime.now().astimezone() >= vencimento:
+                                        raise ValueError("O vencimento já passou antes do toque.")
+                                    dados_previsao["tentativa"] = tentativas + 1
                                 if args.executar_demo_visual:
                                     dados_previsao["previsao_id"] = uuid4().hex
                                     emitir("PREVISAO_DEMO_REGISTRADA", **dados_previsao, ativo=ativo,
@@ -635,14 +679,27 @@ def acompanhar(args):
                                 emitir(f"{evento_toque}_TENTATIVA", **dados_previsao, ativo=ativo, direcao=direcao,
                                        valor=args.valor, expiracao=painel["expiracao"],
                                        segundos_uteis=round(saldo, 2))
+                                tentativas += 1
                                 try:
                                     executar(adb + ["shell", "input", "tap", str(x), str(y)], timeout=4)
                                 except (OSError, subprocess.SubprocessError) as erro:
                                     emitir(f"{evento_toque}_INDETERMINADO", **dados_previsao, motivo=str(erro))
+                                    break
                                 else:
+                                    toques_enviados += 1
                                     emitir(f"{evento_toque}_ENVIADO", **dados_previsao,
                                            recibo="PENDENTE_DE_HISTORICO")
-                                break
+                                if not lote_pratica:
+                                    break
+                                estado = observar_cotacao_final(
+                                    adb, leitor, ativo, julgamento["sentido"], preco, vencimento,
+                                    emitir, **dados_previsao
+                                )
+                                desfechos[estado] += 1
+                                if tentativas >= args.tentativas:
+                                    break
+                                janela.clear()
+                                continue
                             ordem["conta"] = "DEMO"
                             x, y, antigos, saldo = checagem_demo(adb, leitor, executor, perfil, ordem, item)
                             emitir("DEMO_CONFERIDA", ativo=args.ativo, direcao=direcao,
@@ -685,6 +742,10 @@ def acompanhar(args):
             if demo:
                 emitir("RESUMO_PAINEL_VISUAL", paineis_legiveis=paineis_legiveis,
                        campos_indisponiveis=dict(campos_indisponiveis))
+            if lote_pratica:
+                emitir("RESUMO_RODADA_PRATICA", limite=args.tentativas, tentativas=tentativas,
+                       toques_enviados=toques_enviados, desfechos_observados=dict(desfechos),
+                       confirmacao_ordens="HISTORICO_DE_TRADING")
             emitir("FIM_LEITURA_VISUAL", **resumo)
 
 
@@ -1002,13 +1063,15 @@ def main():
     modo.add_argument("--ensaio-demo", action="store_true", help="só verifica se o toque seria possível")
     modo.add_argument("--executar-uma-demo", action="store_true", help="permite uma única tentativa na conta demo")
     modo.add_argument("--executar-demo-visual", action="store_true",
-                      help="permite uma única tentativa por imagem na conta de prática")
+                      help="permite tentativa por imagem na conta de prática")
     modo.add_argument("--executar-visual", action="store_true",
                       help="tenta uma operação na conta aberta, usando o ativo visível por padrão")
     modo.add_argument("--medir-desfecho", action="store_true",
                       help="observa a cotação de um sinal no vencimento, sem tocar")
     parser.add_argument("--ativo", help="nome exato do ativo")
     parser.add_argument("--valor", help="valor exato exibido no painel")
+    parser.add_argument("--tentativas", type=int, default=1,
+                        help="limite de tentativas em uma rodada da conta de prática")
     args = parser.parse_args()
     if (args.ensaio_demo or args.executar_uma_demo or args.executar_demo_visual) and not (args.ao_vivo and args.ativo and args.valor):
         parser.error("O modo demo exige --ao-vivo, --ativo e --valor.")
@@ -1016,6 +1079,8 @@ def main():
         parser.error("--executar-visual exige --ao-vivo e --valor.")
     if args.medir_desfecho and not (args.ao_vivo and args.ativo):
         parser.error("--medir-desfecho exige --ao-vivo e --ativo.")
+    if not 1 <= args.tentativas <= 10 or (args.tentativas > 1 and not args.executar_demo_visual):
+        parser.error("Use de 1 a 10 tentativas. Rodadas acima de uma exigem --executar-demo-visual.")
     if not 1 <= args.segundos <= 3600 or not 0.5 <= args.intervalo <= 60:
         parser.error("Use de 1 a 3600 segundos e intervalo de 0,5 a 60 segundos.")
     try:
