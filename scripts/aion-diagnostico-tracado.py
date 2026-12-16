@@ -321,6 +321,7 @@ def coordenada_retrato(area, captura):
 def checagem_visual(adb, leitor, executor, ordem, ultima, saldo_demo):
     checar_chrome(adb)
     inicio = time.monotonic()
+    hora_captura = datetime.now().astimezone()
     captura = executar(adb + ["exec-out", "screencap", "-p"], timeout=8)
     tela, paisagem = leitor.normalizar(captura)
     if saldo_demo is not None and (paisagem or saldo_no_topo(tela, leitor) != saldo_demo):
@@ -341,19 +342,21 @@ def checagem_visual(adb, leitor, executor, ordem, ultima, saldo_demo):
                 ultima[1]["contador_segundos"] - (agora - ultima[0]))
     if saldo < 12:
         raise ValueError(f"Janela descartada: somente {saldo:.1f}s úteis.")
-    return x, y, saldo
+    return (x, y, saldo), (tela, painel, hora_captura)
 
 
 def preparar_demo(args):
-    if not (args.ensaio_demo or args.executar_uma_demo or args.executar_demo_visual or args.executar_visual):
+    if not (args.ensaio_demo or args.executar_uma_demo or args.executar_demo_visual
+            or args.executar_visual or args.medir_desfecho):
         return None
     try:
         import aion_leitor_v6 as leitor
         import aion_visual as executor
     except ImportError as erro:
         raise ValueError("O executor precisa de aion_leitor_v6.py e aion_visual.py na mesma pasta.") from erro
-    executor.dinheiro(args.valor)
-    if args.executar_demo_visual or args.executar_visual:
+    if not args.medir_desfecho or args.valor is not None:
+        executor.dinheiro(args.valor)
+    if args.executar_demo_visual or args.executar_visual or args.medir_desfecho:
         return leitor, executor, None
     try:
         perfil = executor.ler_perfil()
@@ -469,20 +472,17 @@ def ler_cotacao_normalizada(base, rodar):
     return leituras.pop()
 
 
-def medir_desfecho(adb, leitor, captura, hora_captura, sentido, ativo_esperado, emitir):
-    tela, paisagem = leitor.normalizar(captura)
-    if paisagem:
-        raise ValueError("A avaliação de cotação precisa da captura em retrato.")
-    painel = leitor.leitura(tela, {}, paisagem)
-    if painel.get("ativo") != ativo_esperado or not painel.get("expiracao"):
-        raise ValueError("Ativo ou vencimento não confirmado no painel.")
+def medir_desfecho(adb, leitor, referencia, direcao, emitir):
+    tela, painel, hora_captura = referencia
+    ativo_esperado = painel["ativo"]
+    sentido = {"ACIMA": "SUBIDA", "ABAIXO": "DESCIDA"}[direcao]
     hora, minuto = map(int, painel["expiracao"].split(":"))
     vencimento = hora_captura.replace(hour=hora, minute=minuto, second=0, microsecond=0)
     if vencimento <= hora_captura:
         vencimento += timedelta(days=1)
     segundos = (vencimento - hora_captura).total_seconds()
-    if not 15 <= segundos <= 120:
-        raise ValueError("Vencimento fora dos próximos 15 a 120 segundos no relógio do Galaxy.")
+    if not 0 < segundos <= 120:
+        raise ValueError("Vencimento fora dos próximos 120 segundos no relógio do Galaxy.")
     entrada = ler_cotacao_normalizada(tela, executar)
     if datetime.now().astimezone() >= vencimento:
         raise ValueError("A leitura da cotação inicial terminou após o vencimento.")
@@ -527,15 +527,14 @@ def acompanhar(args):
     contagem = Counter()
     janela = deque(maxlen=5)
     demo = preparar_demo(args)
-    modo_visual = args.executar_demo_visual or args.executar_visual
+    modo_visual = args.executar_demo_visual or args.executar_visual or args.medir_desfecho
+    minimo_quadros = 3 if args.executar_visual or args.medir_desfecho else 5
     evento_toque = "TOQUE_VISUAL" if args.executar_visual else "TOQUE_DEMO"
-    trava = demo[1].trava() if demo else nullcontext()
-    analise_paralela = ThreadPoolExecutor(max_workers=1) if args.executar_visual else nullcontext()
+    trava = demo[1].trava() if demo and not args.medir_desfecho else nullcontext()
+    paralela = args.executar_visual or args.medir_desfecho
+    analise_paralela = ThreadPoolExecutor(max_workers=1) if paralela else nullcontext()
     campos_indisponiveis = Counter()
     paineis_legiveis = 0
-    leitor_desfecho = None
-    if args.medir_desfecho:
-        import aion_leitor_v6 as leitor_desfecho
     with trava, analise_paralela as analise, args.registro.open("a", encoding="utf-8") as registro:
         def emitir(evento, **dados):
             dado = {"hora": datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -545,7 +544,7 @@ def acompanhar(args):
             print(linha, file=registro, flush=True)
             return dado["hora"]
 
-        sequencias = SequenciasVisuais(emitir) if demo is None else None
+        sequencias = SequenciasVisuais(emitir) if demo is None or args.medir_desfecho else None
         emitir("INICIO_LEITURA_VISUAL", duracao_s=args.segundos)
         try:
             if args.abrir_chrome:
@@ -563,8 +562,6 @@ def acompanhar(args):
                 try:
                     checar_chrome(adb)
                     momento_captura = time.monotonic()
-                    if leitor_desfecho is not None:
-                        hora_captura = datetime.now().astimezone()
                     captura = executar(adb + ["exec-out", "screencap", "-p"], timeout=8)
                     checar_chrome(adb)
                     painel = None
@@ -583,15 +580,6 @@ def acompanhar(args):
                                          **resultado)
                     if sequencias is not None:
                         sequencias.observar(resultado["julgamento"], hora_quadro, momento_captura)
-                        candidato = sequencias.sequencia
-                        if leitor_desfecho is not None and candidato is not None and candidato["quadros"] >= 2:
-                            try:
-                                medir_desfecho(adb, leitor_desfecho, captura, hora_captura,
-                                              candidato["sentido"], args.ativo, emitir)
-                            except (ValueError, OSError, subprocess.SubprocessError) as erro:
-                                emitir("SINAL_SEM_COTACAO_VALIDADA", motivo=str(erro))
-                            else:
-                                break
                     if demo:
                         leitor, executor, perfil = demo
                         if erro_painel is not None:
@@ -599,19 +587,30 @@ def acompanhar(args):
                         if painel is None:
                             painel = ler_painel_demo(captura, leitor)
                         paineis_legiveis += 1
-                        if args.executar_visual:
+                        if paralela:
                             emitir("PAINEL_VISUAL", ativo=painel["ativo"], valor=painel["valor"],
                                    expiracao=painel["expiracao"], contador_segundos=painel["contador_segundos"])
                         item = (momento_captura, painel, resultado["julgamento"])
                         if janela and not sequencia_coerente(janela[-1], item):
                             janela.clear()
                         janela.append(item)
-                        direcao = candidato_demo(janela, minimo_quadros=3 if args.executar_visual else 5)
+                        direcao = candidato_demo(janela, minimo_quadros=minimo_quadros)
                         if direcao:
                             ativo = args.ativo or painel["ativo"]
-                            ordem = {"ativo": ativo, "direcao": direcao, "valor": args.valor}
+                            ordem = {"ativo": ativo, "direcao": direcao, "valor": args.valor or painel["valor"]}
                             if modo_visual:
-                                x, y, saldo = checagem_visual(adb, leitor, executor, ordem, item, saldo_demo)
+                                (x, y, saldo), referencia = checagem_visual(
+                                    adb, leitor, executor, ordem, item, saldo_demo
+                                )
+                                if args.medir_desfecho:
+                                    try:
+                                        medir_desfecho(adb, leitor, referencia, direcao, emitir)
+                                    except (ValueError, OSError, subprocess.SubprocessError) as erro:
+                                        emitir("SINAL_SEM_COTACAO_VALIDADA", motivo=str(erro))
+                                        time.sleep(max(0, min(args.intervalo, fim - time.monotonic())))
+                                    else:
+                                        break
+                                    continue
                                 emitir(f"{evento_toque}_TENTATIVA", ativo=ativo, direcao=direcao,
                                        valor=args.valor, expiracao=painel["expiracao"],
                                        segundos_uteis=round(saldo, 2))
