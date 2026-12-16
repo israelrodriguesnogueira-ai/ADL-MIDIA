@@ -287,8 +287,12 @@ def confirmar_demo_na_tela(tela, leitor):
     if aviso == "REAL":
         return None, "AVISO_CONTA_REAL"
     saldo = saldo_no_topo(tela, leitor)
+    if saldo.startswith("R$"):
+        return None, "SALDO_EM_REAIS"
     if aviso == "DEMO":
         return (saldo, "AVISO_DEMONSTRACAO") if saldo.startswith("$") else (None, "SALDO_ILEGIVEL")
+    if saldo_pratica_visivel(tela, leitor, saldo):
+        return saldo, "SALDO_LARANJA_EM_DOLARES"
     saldos = leitor.contas(tela)
     if set(saldos) != {"REAL", "DEMO"}:
         return None, "SELETOR_NAO_RECONHECIDO"
@@ -303,6 +307,7 @@ def aguardar_seletor_demo(adb, leitor, emitir):
     fim = time.monotonic() + 90
     estados = Counter()
     anterior = None
+    saldo_visual_anterior = None
     while time.monotonic() < fim:
         try:
             checar_chrome(adb)
@@ -316,7 +321,12 @@ def aguardar_seletor_demo(adb, leitor, emitir):
         except (ValueError, OSError, subprocess.SubprocessError):
             saldo, estado = None, "CAPTURA_OU_OCR_FALHOU"
         if saldo:
-            return saldo, estado
+            if estado != "SALDO_LARANJA_EM_DOLARES" or saldo == saldo_visual_anterior:
+                return saldo, estado
+            saldo_visual_anterior = saldo
+            estado = "REPETINDO_LEITURA_DO_SALDO"
+        else:
+            saldo_visual_anterior = None
         estados[estado] += 1
         if estado != anterior:
             emitir("AGUARDANDO_CONTA_DE_PRATICA", motivo=estado)
@@ -344,7 +354,7 @@ def checagem_visual(adb, leitor, executor, ordem, ultima, saldo_demo, saldo_vari
     tela, paisagem = leitor.normalizar(captura)
     if saldo_demo is not None:
         atual = "" if paisagem else saldo_no_topo(tela, leitor)
-        pratica = (saldo_pratica_visivel(tela, leitor, atual) if saldo_variavel else atual == saldo_demo)
+        pratica = (saldo_variavel or atual == saldo_demo) and saldo_pratica_visivel(tela, leitor, atual)
         if not pratica:
             raise ValueError("A conta de prática da rodada não está confirmada na captura final.")
     with ThreadPoolExecutor(max_workers=3) as tarefas:
@@ -601,7 +611,7 @@ def acompanhar(args):
                                 "-c", "android.intent.category.LAUNCHER", "-p", "com.android.chrome"])
             saldo_demo = None
             if args.executar_demo_visual:
-                print("Abra o seletor de contas no Chrome. Vou conferir a conta de prática.", flush=True)
+                print("Deixe o gráfico aberto na conta de prática. Vou conferir o saldo no Chrome.", flush=True)
                 saldo_demo, origem = aguardar_seletor_demo(adb, demo[0], emitir)
                 emitir("CONTA_DE_PRATICA_CONFERIDA", origem=origem)
                 print("Se o seletor estiver aberto, feche-o e mantenha o gráfico visível.", flush=True)
