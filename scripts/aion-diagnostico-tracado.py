@@ -9,7 +9,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from xml.etree.ElementTree import ParseError, fromstring
 from uuid import uuid4
-from datetime import datetime
+from datetime import datetime, timedelta
+from decimal import Decimal
 import shutil
 import subprocess
 from pathlib import Path
@@ -415,6 +416,112 @@ class SequenciasVisuais:
             self.ponta_ausente = 0
 
 
+def ler_faixa_cotacao(base, rodar, faixa_x, recorte_x):
+    leituras = {0: set(), 9: set()}
+    pixels = rodar(
+        ["magick", "-", "-crop", f"65x420+{faixa_x}+115", "+repage",
+         "-colorspace", "Gray", "-depth", "8", "gray:-"], base)
+    faixas = []
+    for y in range(420):
+        if sum(p >= 185 for p in pixels[65*y:65*(y+1)]) < 44:
+            continue
+        if not faixas or y - faixas[-1][-1] > 14:
+            faixas.append([])
+        faixas[-1].append(y)
+    for faixa in faixas:
+        altura = faixa[-1] - faixa[0] + 5
+        if len(faixa) < 12 or not 24 <= altura <= 37:
+            continue
+        topo = faixa[0] + 113
+        for margem, deslocamento in ((0, 0), (9, 2)):
+            resultados = []
+            for x, largura in ((recorte_x, 105), (recorte_x - 3, 110)):
+                recorte = rodar(
+                    ["magick", "-", "-crop", f"{largura}x{altura - margem}+{x}+{topo + deslocamento}",
+                     "+repage", "-resize", "400%", "-colorspace", "Gray",
+                     "-auto-level", "png:-"], base)
+                preco = rodar(
+                    ["env", "OMP_THREAD_LIMIT=1", "tesseract", "stdin", "stdout", "--psm", "7", "-c",
+                     "tessedit_char_whitelist=0123456789."], recorte).decode().strip()
+                if not re.fullmatch(r"[0-9]{1,8}[.][0-9]{2,8}", preco):
+                    break
+                resultados.append(preco)
+            if len(resultados) == 2 and resultados[0] == resultados[1]:
+                leituras[margem].add(resultados[0])
+                break
+    return leituras
+
+
+def ler_cotacao_normalizada(base, rodar):
+    leituras = {0: set(), 9: set()}
+    with ThreadPoolExecutor(max_workers=2) as tarefas:
+        faixas = [
+            tarefas.submit(ler_faixa_cotacao, base, rodar, faixa_x, recorte_x)
+            for faixa_x, recorte_x in ((1195, 1158), (1227, 1190))
+        ]
+        for tarefa in faixas:
+            resultado = tarefa.result()
+            for margem in leituras:
+                leituras[margem].update(resultado[margem])
+    leituras = leituras[0] or leituras[9]
+    if len(leituras) != 1:
+        raise ValueError(f"Etiqueta sem leitura única: {sorted(leituras)!r}.")
+    return leituras.pop()
+
+
+def medir_desfecho(adb, leitor, captura, hora_captura, sentido, ativo_esperado, emitir):
+    tela, paisagem = leitor.normalizar(captura)
+    if paisagem:
+        raise ValueError("A avaliação de cotação precisa da captura em retrato.")
+    painel = leitor.leitura(tela, {}, paisagem)
+    if painel.get("ativo") != ativo_esperado or not painel.get("expiracao"):
+        raise ValueError("Ativo ou vencimento não confirmado no painel.")
+    hora, minuto = map(int, painel["expiracao"].split(":"))
+    vencimento = hora_captura.replace(hour=hora, minute=minuto, second=0, microsecond=0)
+    if vencimento <= hora_captura:
+        vencimento += timedelta(days=1)
+    segundos = (vencimento - hora_captura).total_seconds()
+    if not 15 <= segundos <= 120:
+        raise ValueError("Vencimento fora dos próximos 15 a 120 segundos no relógio do Galaxy.")
+    entrada = ler_cotacao_normalizada(tela, executar)
+    if datetime.now().astimezone() >= vencimento:
+        raise ValueError("A leitura da cotação inicial terminou após o vencimento.")
+    emitir("SINAL_EM_OBSERVACAO", ativo=ativo_esperado, sentido=sentido, cotacao_inicial=entrada,
+           hora_captura=hora_captura.isoformat(timespec="milliseconds"),
+           vencimento=vencimento.isoformat(timespec="seconds"))
+    limite = vencimento + timedelta(seconds=5)
+    while (espera := (vencimento - datetime.now().astimezone()).total_seconds()) > 0:
+        time.sleep(min(espera, 5))
+    motivo = "Captura fora da janela de cinco segundos após o vencimento."
+    while datetime.now().astimezone() <= limite:
+        try:
+            checar_chrome(adb)
+            captura_final = executar(adb + ["exec-out", "screencap", "-p"], timeout=5)
+            hora_final = datetime.now().astimezone()
+            if hora_final > limite:
+                break
+            checar_chrome(adb)
+            tela_final, paisagem = leitor.normalizar(captura_final)
+            if paisagem or leitor.aba(tela_final) != ativo_esperado:
+                motivo = "O ativo de entrada não foi confirmado na captura final."
+                break
+            saida = ler_cotacao_normalizada(tela_final, executar)
+            if len(saida.partition(".")[2]) != len(entrada.partition(".")[2]):
+                raise ValueError("A precisão decimal mudou entre as duas leituras de cotação.")
+            diferenca = Decimal(saida) - Decimal(entrada)
+            estado = "EMPATE" if not diferenca else (
+                "DIRECAO_CONFIRMADA" if (diferenca > 0) == (sentido == "SUBIDA") else "DIRECAO_CONTRARIA"
+            )
+            emitir("DESFECHO_OBSERVADO", ativo=ativo_esperado, sentido=sentido, estado=estado,
+                   cotacao_inicial=entrada, cotacao_final=saida,
+                   segundos_apos_vencimento=round((hora_final - vencimento).total_seconds(), 3))
+            return
+        except (ValueError, OSError, subprocess.SubprocessError) as erro:
+            motivo = str(erro)
+            time.sleep(0.2)
+    emitir("DESFECHO_INCONCLUSIVO", ativo=ativo_esperado, motivo=motivo)
+
+
 def acompanhar(args):
     adb = ["adb", "-s", dispositivo_adb(args.serial)]
     contagem = Counter()
@@ -426,6 +533,9 @@ def acompanhar(args):
     analise_paralela = ThreadPoolExecutor(max_workers=1) if args.executar_visual else nullcontext()
     campos_indisponiveis = Counter()
     paineis_legiveis = 0
+    leitor_desfecho = None
+    if args.medir_desfecho:
+        import aion_leitor_v6 as leitor_desfecho
     with trava, analise_paralela as analise, args.registro.open("a", encoding="utf-8") as registro:
         def emitir(evento, **dados):
             dado = {"hora": datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -453,6 +563,8 @@ def acompanhar(args):
                 try:
                     checar_chrome(adb)
                     momento_captura = time.monotonic()
+                    if leitor_desfecho is not None:
+                        hora_captura = datetime.now().astimezone()
                     captura = executar(adb + ["exec-out", "screencap", "-p"], timeout=8)
                     checar_chrome(adb)
                     painel = None
@@ -471,6 +583,15 @@ def acompanhar(args):
                                          **resultado)
                     if sequencias is not None:
                         sequencias.observar(resultado["julgamento"], hora_quadro, momento_captura)
+                        candidato = sequencias.sequencia
+                        if leitor_desfecho is not None and candidato is not None and candidato["quadros"] >= 2:
+                            try:
+                                medir_desfecho(adb, leitor_desfecho, captura, hora_captura,
+                                              candidato["sentido"], args.ativo, emitir)
+                            except (ValueError, OSError, subprocess.SubprocessError) as erro:
+                                emitir("SINAL_SEM_COTACAO_VALIDADA", motivo=str(erro))
+                            else:
+                                break
                     if demo:
                         leitor, executor, perfil = demo
                         if erro_painel is not None:
@@ -863,13 +984,17 @@ def main():
                       help="permite uma única tentativa por imagem na conta de prática")
     modo.add_argument("--executar-visual", action="store_true",
                       help="tenta uma operação na conta aberta, usando o ativo visível por padrão")
-    parser.add_argument("--ativo", help="nome exato do ativo, opcional com --executar-visual")
+    modo.add_argument("--medir-desfecho", action="store_true",
+                      help="observa a cotação de um sinal no vencimento, sem tocar")
+    parser.add_argument("--ativo", help="nome exato do ativo")
     parser.add_argument("--valor", help="valor exato exibido no painel")
     args = parser.parse_args()
     if (args.ensaio_demo or args.executar_uma_demo or args.executar_demo_visual) and not (args.ao_vivo and args.ativo and args.valor):
         parser.error("O modo demo exige --ao-vivo, --ativo e --valor.")
     if args.executar_visual and not (args.ao_vivo and args.valor):
         parser.error("--executar-visual exige --ao-vivo e --valor.")
+    if args.medir_desfecho and not (args.ao_vivo and args.ativo):
+        parser.error("--medir-desfecho exige --ao-vivo e --ativo.")
     if not 1 <= args.segundos <= 3600 or not 0.5 <= args.intervalo <= 60:
         parser.error("Use de 1 a 3600 segundos e intervalo de 0,5 a 60 segundos.")
     try:
