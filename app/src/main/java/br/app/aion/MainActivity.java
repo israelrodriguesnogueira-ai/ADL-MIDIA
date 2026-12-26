@@ -27,6 +27,76 @@ public final class MainActivity extends Activity {
     private boolean running,foreground,ready,hot;
     private int count,generation,mode;
     private boolean paused;
+    private String practice,key="",ticket="";
+    private Button demo;
+    private boolean checking;
+    private long armUntil;
+    private void disarm(){
+        key="";ticket="";checking=false;
+        if(demo!=null)demo.setText("Demo");
+    }
+    private void callIQ(String op,int side,java.util.function.Consumer<org.json.JSONObject> cb){
+        if(!foreground||hot||!inRoom()||!hasWindowFocus()||practice==null){
+            disarm();paused=true;stop("Sala indisponível. Sem confirmação da IQ.");return;
+        }
+        int token=generation;
+        String script=practice+"("+org.json.JSONObject.quote(op)+","+org.json.JSONObject.quote(key)+","+side+","+(System.currentTimeMillis()+1800L)+")";
+        web.evaluateJavascript(script,answer->{
+            if(token!=generation)return;
+            try{cb.accept(new org.json.JSONObject(answer));}
+            catch(org.json.JSONException|NullPointerException e){
+                disarm();paused=true;stop("Resposta indisponível. Confira o histórico antes de repetir.");
+            }
+        });
+    }
+    private void armDemo(){
+        if(hot||checking)return;
+        if(!key.isEmpty()){paused=true;stop("Demo cancelada.");return;}
+        if(showing)toggleJournal();
+        paused=true;hideCrop();stop("Verificando saldo de prática e parâmetros da IQ…");
+        checking=true;
+        callIQ("check",0,r->{
+            checking=false;
+            if(!r.optBoolean("ok")||r.optString("key").isEmpty()){
+                info.setText("Sem clique · "+r.optString("reason","Demo não verificada"));return;
+            }
+            final int guard=generation;
+            new android.app.AlertDialog.Builder(this).setTitle("Uma tentativa na prática")
+              .setMessage(r.optString("summary")+"\nApós três leituras, o AION poderá clicar uma vez em Acima ou Abaixo. Vale a expiração da IQ. Use somente saldo de prática.")
+              .setNegativeButton("Cancelar",null)
+              .setPositiveButton("Ativar demo",(dialog,i)->{
+                  if(hot||!foreground||guard!=generation)return;
+                  key=r.optString("key");ticket=r.optString("summary");
+                  armUntil=SystemClock.elapsedRealtime()+90000L;
+                  paused=false;demo.setText("Cancelar");read.setText("Pausar");
+                  info.setText("Demo · "+ticket+" · aguardando leitura.");schedule(800);
+              }).show();
+        });
+    }
+    private void demoSignal(long now){
+        if(SystemClock.elapsedRealtime()>armUntil||!foreground||hot||!hasWindowFocus()){
+            paused=true;stop("Demo expirada. Sem clique.");return;
+        }
+        final String row="Demo · "+clock(now)+" · "+ticket+" · "+Lab.direction(forecast);
+        record(row+" · intenção registrada, sem confirmação.");
+        if(paused){stop("Não foi possível registrar a intenção.");return;}
+        paused=true;checking=true;running=false;
+        info.setText("Demo · verificando a conta novamente…");
+        callIQ("send",forecast,r->{
+            boolean sent=r.optBoolean("ok");
+            String result=sent?"Clique solicitado · aceite não confirmado":"Sem clique · "+r.optString("reason");
+            record(row+" · "+result);
+            disarm();stop(result+"\n"+row);
+            if(sent){
+                int guard=generation;
+                main.postDelayed(()->{
+                    if(guard!=generation||!foreground||hot||!paused||!hasWindowFocus())return;
+                    callIQ("history",0,h->info.setText("Clique solicitado · aceite não confirmado. "+
+                      (h.optBoolean("ok")?"Confira a operação no histórico da IQ.":h.optString("reason"))));
+                },3500);
+            }
+        });
+    }
     private int misses;
     private android.content.SharedPreferences db;
     private Lab.Model model;
@@ -149,9 +219,16 @@ public final class MainActivity extends Activity {
             stop(paused?"Leitura pausada.":"Buscando o gráfico…");schedule(250);
         });
         Button reload=button("IQ",v->{if(!hot){paused=false;resetArea();web.loadUrl(ROOM);}});
+        try(java.io.InputStream input=getAssets().open("practice.js");
+            java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){
+            byte[] buf=new byte[4096];int len;
+            while((len=input.read(buf))!=-1)out.write(buf,0,len);
+            practice=out.toString("UTF-8").trim();
+        }catch(java.io.IOException e){practice=null;}
+        demo=button("Demo",v->armDemo());
         log=button("Diário",v->toggleJournal());
         log.setOnLongClickListener(v->{chooseTime();return true;});
-        for(Button b:new Button[]{reload,area,format,log,read}){
+        for(Button b:new Button[]{reload,area,format,log,demo,read}){
             b.setTextSize(12);b.setPadding(1,0,1,0);
             LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,dp(46),1);
             params.setMargins(1,1,1,1);bar.addView(b,params);
@@ -160,7 +237,7 @@ public final class MainActivity extends Activity {
         root.addView(bar);
         info=new TextView(this);info.setTextColor(Color.WHITE);info.setTextSize(14);
         info.setPadding(dp(12),dp(6),dp(12),dp(6));info.setLines(3);info.setVerticalScrollBarEnabled(true);info.setMovementMethod(android.text.method.ScrollingMovementMethod.getInstance());
-        info.setText("AION Lab · Aguardando o gráfico. Leitura local, sem ordens.");
+        info.setText("Leitura local. Demo ativa uma tentativa na conta de prática.");
         root.addView(info);
         journal=new TextView(this);journal.setTextColor(MINT);journal.setTextSize(14);
         journal.setPadding(dp(12),dp(6),dp(12),dp(6));journal.setLines(3);
@@ -170,6 +247,12 @@ public final class MainActivity extends Activity {
         minutes=getSharedPreferences("lab",0).getInt("horizon",10);openLab();
         FrameLayout stage=new FrameLayout(this);
         web=new WebView(this);
+        web.setOnTouchListener((v,e)->{
+            if(e.getActionMasked()==MotionEvent.ACTION_DOWN&&!key.isEmpty()){
+                paused=true;stop("Interação na IQ. Confira o histórico.");
+            }
+            return false;
+        });
         WebSettings prefs=web.getSettings();
         prefs.setJavaScriptEnabled(true);prefs.setDomStorageEnabled(true);
         prefs.setAllowFileAccess(false);prefs.setAllowContentAccess(false);
@@ -215,6 +298,7 @@ public final class MainActivity extends Activity {
         }
     }
     private void stop(String message){
+        if(!key.isEmpty()){paused=true;message="Demo encerrada · "+message;}disarm();
         cancelPending(message);running=false;generation++;main.removeCallbacks(tick);
         main.removeCallbacks(launch);
         if(info!=null)info.setTextColor(Color.WHITE);
@@ -231,7 +315,7 @@ public final class MainActivity extends Activity {
         if(web.getWidth()<100||web.getHeight()<100){schedule(1500);return;}
         count=0;generation++;running=true;
         read.setText("Pausar");
-        info.setText("Virtual · "+minutes+" min · mantenha ativo e escala. Para mudar o prazo, pause e segure Diário.");
+        info.setText(!key.isEmpty()?"Demo · "+ticket+" · leitura em andamento":"Virtual · "+minutes+" min · mantenha ativo e escala. Para mudar o prazo, pause e segure Diário.");
         main.postDelayed(tick,350);
     }
     private final Runnable tick=this::capture;
@@ -302,6 +386,7 @@ public final class MainActivity extends Activity {
             model.skipped++;record(clock(now)+" · Pulada · movimento indefinido");
             stop("Sem projeção · nova rodada em 15 s.");schedule(15000);return;
         }
+        if(!key.isEmpty()){demoSignal(now);return;}
         long duration=minutes*60000L;
         due=SystemClock.elapsedRealtime()+duration;
         pending=clock(now)+" → "+clock(now+duration)+" · "+(s.line?"linha":"velas")+
@@ -317,7 +402,7 @@ public final class MainActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean focus){
         super.onWindowFocusChanged(focus);
         if(web==null||hot||paused)return;
-        if(!focus&&running)stop("Aguardando o retorno à sala.");
+        if(!focus&&(running||!key.isEmpty()||checking))stop("Aguardando o retorno à sala.");
         if(focus&&!running)schedule(1200);
     }
     @Override protected void onResume(){

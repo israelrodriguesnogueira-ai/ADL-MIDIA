@@ -1,6 +1,15 @@
-# AION Lab 1.2 • Android 10+
+# AION Demo 1.3 • teste de compatibilidade
 
-Teste local com assinatura temporária, pacote br.app.aion.lab. Instalação separada do AION Auto. Não desative proteções do Android. Não há ordens, saldo simulado nem integração com a confirmação da corretora.
+Pacote de teste br.app.aion.practice, independente do Lab. Nunca desative as proteções do Android. Este protótipo não foi validado contra a interface de produção da IQ. Não use com dinheiro real. A identidade do usuário não prova o saldo selecionado. A identificação é visual e semântica na página, sem garantia do servidor.
+
+Use a conta de prática, escolha um único par de moedas binário, valor virtual e vencimento. Feche o seletor e toque em Demo. Se a página expuser os controles compatíveis, confira o resumo e toque em Ativar demo para uma tentativa. Não altere o gráfico ou a conta. Após três leituras válidas, o app solicita um clique se a projeção for definida, o foco estiver na sala e a conta e o bilhete não tiverem mudado. Uma tentativa por ativação. Falhas de leitura ou incompatibilidade encerram o teste. Não há repetição de clique. O app tenta abrir o histórico de trading após a solicitação. Controles desenhados em canvas, em outro idioma ou sem identificação acessível podem impedir a integração.
+
+Somente o histórico da IQ confirma a execução e o resultado. O Diário diferencia intenção, bloqueio e solicitação de clique. Não há confirmação automática da aceitação nem importação do desfecho. Nunca repita a tentativa sem conferir o histórico. A ausência de retorno não prova que a operação falhou. Os dados do teste demo não entram no placar do simulador. Não há execução automática em conta real.
+
+O teste test-practice.cjs usa Playwright com Chrome e uma página sintética interceptada localmente, sem conexão com a corretora. A validação em um Galaxy com a plataforma permanece pendente.
+
+## Modo local herdado do Lab
+
 
 ## Rodadas
 
