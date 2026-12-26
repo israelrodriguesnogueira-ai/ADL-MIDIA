@@ -26,16 +26,15 @@
  if(all('dialog[open],[role=dialog],[role=menu],[aria-expanded=true],input[type=password]').some(visible))return fail('Feche menus ou janelas da IQ');
  // Only a displayed account selector explicitly labelling the current practice balance qualifies.
  const demo=/^(CONTA DE PRATICA|CONTA DE DEMONSTRACAO|CONTA DEMO|PRACTICE ACCOUNT|DEMO ACCOUNT|PRACTICE BALANCE|SALDO DE PRATICA)$/;
- const amount=/^(?:R?\$|USD|BRL|€)\s*[0-9][0-9., ]*$/;
  const selector=unique(buttons.filter(e=>{
    if(e.closest('[role=option],[role=menuitem],li,[role=listbox]'))return false;
    const lines=(e.innerText||'').split(/\n+/).map(norm).filter(Boolean);
    const description=norm(e.getAttribute('aria-label')||e.title);
    const tag=lines.find(l=>demo.test(l))||(demo.test(description)?description:'');
-   return tag && lines.some(l=>amount.test(l)) && lines.every(l=>demo.test(l)||amount.test(l)) &&
+   return tag && (e.hasAttribute('aria-haspopup')||e.matches('[aria-pressed=true],[aria-selected=true]')||e.closest('header,[role=banner]')) &&
     !real.test(description)&&!e.matches('[aria-selected=false],[aria-pressed=false]');
  }));
- if(!selector)return fail('Saldo de prática ativo não identificável na página');
+ if(!selector)return fail('Tipo de conta ativa não identificável na página');
  const actions=buttons.filter(b=>b.matches('button,[role=button]')&&enabled(b));
  const find=re=>unique(actions.filter(b=>re.test(label(b))));
  if(command==='history'){
@@ -52,22 +51,20 @@
    return re.test(key)||[e.parentElement,e.parentElement?.parentElement].some(a=>a&&all('input',a).length===1&&
      (a.innerText||'').split('\n').map(norm).some(t=>re.test(t)));
  });
- let invest,expiry;
+ let invest;
  for(;panel&&panel!==document.body;panel=panel.parentElement){
    invest=unique(values(panel,/^(INVEST|INVESTIMENTO|AMOUNT|VALOR)$/));
-   expiry=unique(values(panel,/^(EXPIRACAO|VENCIMENTO|EXPIRATION|EXPIRY|EXPIRATION TIME)$/));
-   if(invest&&expiry)break;
+   if(invest)break;
  }
- if(!invest||!expiry||invest===expiry)return fail('Valor ou expiração da IQ não identificável');
- const value=norm(invest.value),time=norm(expiry.value);
- if(!/^(?:(?:R?\$|USD|BRL|€)\s*)?\d{1,6}(?:[.,]\d{1,2})?$/.test(value)||!/[1-9]/.test(value)||
-    !/^([01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(time))return fail('Confira valor e horário na IQ');
+ if(!invest)return fail('Valor da entrada não identificável');
+ const value=norm(invest.value);
+ if(!/^(?:(?:R?\$|USD|BRL|€)\s*)?\d{1,6}(?:[.,]\d{1,2})?$/.test(value)||!/[1-9]/.test(value))return fail('Confira o valor da entrada');
  const active=unique(all('[role=tab][aria-selected=true],[aria-current=true],[role=tab][aria-current=page]').filter(visible)
    .map(e=>norm((e.innerText||'').split('\n')[0])).filter(x=>/^[A-Z]{3}\s*\/\s*[A-Z]{3}(?:\s*\(OTC\))?$/.test(x)));
  if(!active)return fail('Par de moedas ativo não identificável');
  if(!/\b(BINARIA|BINARY)\b/.test(text))return fail('Modalidade binária não identificada');
- const key=[active,value,time,label(selector)].join('|');
- if(command==='check')return {ok:true,key,summary:active+' · '+value+' · '+time};
+ const key=[active,value].join('|');
+ if(command==='check')return {ok:true,key,summary:active+' · '+value+' · prazo da IQ'};
  if(command!=='send'||(direction!==1&&direction!==-1)||expected!==key)return fail('Conta ou parâmetros mudaram');
  const target=direction===1?up:down;
  if(!visible(target)||!enabled(target)||!visible(selector)||!document.hasFocus()||Date.now()>deadline)

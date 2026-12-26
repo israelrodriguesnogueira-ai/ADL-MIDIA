@@ -82,7 +82,7 @@ public final class MainActivity extends Activity {
         record(row+" · intenção registrada, sem confirmação.");
         if(paused){stop("Não foi possível registrar a intenção.");return;}
         checking=true;
-        info.setText("3/3 · "+Lab.direction(forecast)+" · conferindo saldo de prática…");
+        info.setText("3/3 · "+Lab.direction(forecast)+" · verificando modo de prática…");
         int attempt=generation;
         main.postDelayed(()->{
             if(generation==attempt&&running&&count==3&&pending.isEmpty()){
