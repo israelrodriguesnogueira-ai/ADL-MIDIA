@@ -24,14 +24,19 @@
  const real=/\b(CONTA REAL|REAL ACCOUNT|REAL BALANCE|SALDO REAL|LIVE ACCOUNT|CONTA DE TORNEIO|TOURNAMENT ACCOUNT)\b/;
  if(real.test(text)||buttons.some(b=>real.test(label(b))))return fail('Conta real, torneio ou seletor de conta visível');
  if(all('dialog[open],[role=dialog],[role=menu],[aria-expanded=true],input[type=password]').some(visible))return fail('Feche menus ou janelas da IQ');
- // Only a displayed account selector explicitly labelling the current practice balance qualifies.
+ // Check explicit current mode on the rendered selector, never the amount, color or user's name.
+ const modes=e=>['data-current-account-type','data-active-balance-type','data-active-account-type','data-current-balance-type']
+    .map(k=>norm(e.getAttribute(k))).filter(Boolean);
+ const practiceMode=v=>v==='PRACTICE'||v==='DEMO';
+ if(buttons.some(e=>modes(e).some(v=>!practiceMode(v))||real.test(norm(e.getAttribute('aria-label')))||real.test(norm(e.title))))
+    return fail('Modo ativo incompatível ou conflitante');
  const demo=/^(CONTA DE PRATICA|CONTA DE DEMONSTRACAO|CONTA DEMO|PRACTICE ACCOUNT|DEMO ACCOUNT|PRACTICE BALANCE|SALDO DE PRATICA)$/;
  const selector=unique(buttons.filter(e=>{
    if(e.closest('[role=option],[role=menuitem],li,[role=listbox]'))return false;
    const lines=(e.innerText||'').split(/\n+/).map(norm).filter(Boolean);
    const description=norm(e.getAttribute('aria-label')||e.title);
-   const tag=lines.find(l=>demo.test(l))||(demo.test(description)?description:'');
-   return tag && (e.hasAttribute('aria-haspopup')||e.matches('[aria-pressed=true],[aria-selected=true]')||e.closest('header,[role=banner]')) &&
+   const tag=modes(e).some(practiceMode)||lines.some(l=>demo.test(l))||demo.test(description);
+   return tag && (modes(e).length>0||e.hasAttribute('aria-haspopup')||e.matches('[aria-pressed=true],[aria-selected=true]')||e.closest('header,[role=banner]')) &&
     !real.test(description)&&!e.matches('[aria-selected=false],[aria-pressed=false]');
  }));
  if(!selector)return fail('Tipo de conta ativa não identificável na página');
