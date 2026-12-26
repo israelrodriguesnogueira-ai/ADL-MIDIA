@@ -137,7 +137,12 @@ final class Reader {
 // Visual measurements only. Never use screen pixels as quoted market prices.
 final class Lab {
     static final int BLOCK=10;
-    static final long SAMPLE_MS=24000;
+    static final long SAMPLE_MS=8000, ROUND_MS=22000;
+    static boolean expired(long elapsed){return elapsed>=ROUND_MS;}
+    static String audit(double score){
+        String side=score==0?"empate":direction(score>0?1:-1);
+        return String.format(java.util.Locale.ROOT,"%s · pontuação %+.4f",side,score);
+    }
     static final class Match {
         double error=Double.POSITIVE_INFINITY,delta;
         int shift;

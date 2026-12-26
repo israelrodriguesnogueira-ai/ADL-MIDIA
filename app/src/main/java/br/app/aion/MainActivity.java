@@ -400,7 +400,7 @@ public final class MainActivity extends Activity {
     private void stop(String message){
         if(awaitingIQ)receipt("Retorno incerto · confira a IQ");
         disarm();
-        cancelPending(message);running=false;generation++;main.removeCallbacks(tick);
+        main.removeCallbacks(deadlineTask);cancelPending(message);running=false;generation++;main.removeCallbacks(tick);
         main.removeCallbacks(launch);
         if(info!=null)info.setTextColor(Color.WHITE);
         if(read!=null){read.setText(paused?"Retomar":"Pausar");}
@@ -408,6 +408,18 @@ public final class MainActivity extends Activity {
     }
     private void hideCrop(){crop.setVisibility(View.GONE);crop.rect.setEmpty();area.setText(roi==null?"Área":"Auto área");}
     private void resetArea(){roi=null;hideCrop();misses=0;stop(paused?"Leitura pausada.":"Localizando o gráfico…");}
+    private long roundStart;
+    private String elapsedLabel(){
+        return String.format(java.util.Locale.ROOT,"%.1f s",(SystemClock.elapsedRealtime()-roundStart)/1000.0);
+    }
+    private void expireRound(){
+        if(!running||!pending.isEmpty()||count>=3)return;
+        incomplete++;
+        String reason="Prazo interno · "+count+"/3 · "+elapsedLabel()+" · sem direção válida";
+        record(clock(System.currentTimeMillis())+" · "+reason);
+        stop(reason);schedule(4000);
+    }
+    private final Runnable deadlineTask=this::expireRound;
     private void startRead(){
         checkHeat(power.getCurrentThermalStatus());
         if(hot||!foreground)return;
@@ -415,6 +427,8 @@ public final class MainActivity extends Activity {
         if(paused||crop.getVisibility()==View.VISIBLE)return;
         if(web.getWidth()<100||web.getHeight()<100){schedule(1500);return;}
         live=new LiveTrack();count=0;noClick="Modo de leitura";retries.reset();generation++;running=true;
+        roundStart=SystemClock.elapsedRealtime();
+        main.removeCallbacks(deadlineTask);main.postDelayed(deadlineTask,Lab.ROUND_MS);
         read.setText("Pausar");
         info.setText(!key.isEmpty()?"Demo · "+ticket+" · leitura em andamento":"Prévia automática · qualquer conta · você confirma na IQ.");
         main.postDelayed(tick,350);
@@ -449,11 +463,11 @@ public final class MainActivity extends Activity {
     }
     private void retry(String reason){
         if(pending.isEmpty()&&retries.preserve(count)){
-            info.setText(reason+" Mantendo "+count+"/3. Nova captura em 3 s.");
-            main.postDelayed(tick,3000);return;
+            info.setText(reason+" Mantendo "+count+"/3. Nova captura em 1,5 s.");
+            main.postDelayed(tick,1500);return;
         }
         if(pending.isEmpty()&&count>0&&count<3){
-            incomplete++;record(clock(System.currentTimeMillis())+" · Leitura incompleta em "+count+"/3 · "+reason);
+            incomplete++;record(clock(System.currentTimeMillis())+" · Leitura incompleta em "+count+"/3 · "+elapsedLabel()+" · "+reason);
         }
         misses=Math.min(4,misses+1);
         int seconds=misses*3;
@@ -474,6 +488,7 @@ public final class MainActivity extends Activity {
             record(row+"\n"+clock(System.currentTimeMillis())+" · "+detail+" · "+outcome);
             stop("Virtual · "+outcome+" · "+detail+"\n"+model.summary());schedule(15000);return;
         }
+        if(Lab.expired(SystemClock.elapsedRealtime()-roundStart)){expireRound();return;}
         if(interim(captured)){
             if(s!=null&&s.line==samples[0].line)live.add(s);
             if(key.isEmpty()||armed)info.setText((armed?"Demo · ":"")+"Ao vivo · "+count+"/3 · "+(samples[0].line?"Linha":"Velas")+"\n"+live.summary()+"\nPróxima leitura em "+((checkpoint-captured+999)/1000)+" s");
@@ -485,21 +500,24 @@ public final class MainActivity extends Activity {
         }
         live.add(s);retries.reset();samples[count++]=s;
         if(count<3){
-            info.setText((armed?"Demo · ":"")+"Leitura "+count+"/3 · "+(s.line?"Linha":"Velas")+" · próxima em 24 s");
+            info.setText((armed?"Demo · ":"")+"Leitura "+count+"/3 · "+(s.line?"Linha":"Velas")+" · próxima em 8 s");
             checkpoint=captured+Lab.SAMPLE_MS;nextFrame();return;
         }
+        main.removeCallbacks(deadlineTask);
         features=Lab.features(samples[0],samples[1],samples[2]);
         long now=System.currentTimeMillis();misses=0;
         if(features==null){
-            incomplete++;record(clock(now)+" · Sem análise · históricos incompatíveis");
-            stop("3/3 · Sem referência estável. Nova rodada em 15 s.");schedule(15000);return;
+            incomplete++;record(clock(now)+" · 3/3 · "+elapsedLabel()+" · históricos incompatíveis");
+            stop("3/3 · Sem referência estável. Nova rodada em 4 s.");schedule(4000);return;
         }
         live.refine(features);forecast=model.predict(features);alt=model.alternative(features);
         if(forecast==0){
-            model.skipped++;record(clock(now)+" · Pulada · movimento indefinido");
-            stop("3/3 · Sem projeção · nova rodada em 15 s.");schedule(15000);return;
+            model.skipped++;
+            String audit="3/3 · "+elapsedLabel()+" · hipótese fraca · "+Lab.audit(Lab.Model.score(model.active,features));
+            record(clock(now)+" · "+audit+" · sem envio · "+live.summary());
+            stop(audit+" · sem envio");schedule(4000);return;
         }
-        last=new Projection(clock(now)+" · 3/3 · "+Lab.direction(forecast)+" · v"+model.version+" · "+live.summary(),
+        last=new Projection(clock(now)+" · 3/3 · "+elapsedLabel()+" · "+Lab.audit(Lab.Model.score(model.active,features))+" · v"+model.version+" · "+live.summary(),
             armed?"Ainda não enviada · "+ticket:"Sem clique · "+noClick,
             armed?"Verificar no histórico da IQ":"Visual em "+minutes+" min");
         record(last.report());

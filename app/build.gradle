@@ -6,8 +6,8 @@ android {
         applicationId 'br.app.aion.galaxy.stable'
         minSdk 29
         targetSdk 35
-        versionCode = (project.findProperty("releaseCode") ?: "103").toInteger()
-        versionName = (project.findProperty("releaseName") ?: "2.0.3")
+        versionCode = (project.findProperty("releaseCode") ?: "104").toInteger()
+        versionName = (project.findProperty("releaseName") ?: "2.0.4")
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

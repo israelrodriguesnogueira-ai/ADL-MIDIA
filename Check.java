@@ -74,6 +74,10 @@ public class Check {
   return Reader.analyze(rgb,w,h,0);
  }
  public static void main(String[] a)throws Exception{
+  ok(Lab.SAMPLE_MS*2==16000&&Lab.ROUND_MS==22000);
+  ok(!Lab.expired(21999)&&Lab.expired(22000)&&Lab.expired(48000));
+  ok(Lab.audit(-.01).contains("queda")&&Lab.audit(.01).contains("alta")&&Lab.audit(0).contains("empate"));
+  System.out.println("Decision timing and audit OK");
   for(int level=0;level<=6;level++)ok(ThermalPolicy.pause(level)==(level>=3));
   ok(ThermalPolicy.interval(0)==2000&&ThermalPolicy.interval(1)==4000&&ThermalPolicy.interval(2)==8000);
   long elapsed=0;
