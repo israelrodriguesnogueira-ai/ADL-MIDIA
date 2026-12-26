@@ -74,6 +74,12 @@ public class Check {
   return Reader.analyze(rgb,w,h,0);
  }
  public static void main(String[] a)throws Exception{
+  for(int level=0;level<=6;level++)ok(ThermalPolicy.pause(level)==(level>=3));
+  ok(ThermalPolicy.interval(0)==2000&&ThermalPolicy.interval(1)==4000&&ThermalPolicy.interval(2)==8000);
+  long elapsed=0;
+  for(int level:new int[]{0,1,2,2,2})elapsed+=ThermalPolicy.delay(level,24000-elapsed);
+  ok(elapsed==24000&&ThermalPolicy.delay(2,191)==191);
+  System.out.println("Thermal levels 0-6 and checkpoint scheduling OK");
   RetryWindow retries=new RetryWindow();ok(!retries.preserve(0));
   for(int stage=1;stage<=2;stage++){retries.reset();for(int t=1;t<=3;t++)ok(retries.preserve(stage));ok(!retries.preserve(stage));}
   ok(!retries.preserve(3));System.out.println("Retencao de amostra 1 e 2 OK");

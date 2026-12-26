@@ -168,8 +168,7 @@ public final class MainActivity extends Activity {
         return count>0&&count<3&&pending.isEmpty()&&now<checkpoint;
     }
     private void nextFrame(){
-        long delay=power.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_LIGHT?4000L:2000L;
-        main.postDelayed(tick,Math.max(1,Math.min(delay,checkpoint-SystemClock.elapsedRealtime())));
+        main.postDelayed(tick,ThermalPolicy.delay(power.getCurrentThermalStatus(),checkpoint-SystemClock.elapsedRealtime()));
     }
     private android.content.SharedPreferences db;
     private Lab.Model model;
@@ -184,7 +183,7 @@ public final class MainActivity extends Activity {
         return android.text.format.DateFormat.format("dd/MM HH:mm:ss",t).toString();
     }
     private void display(){
-        journal.setText((last.signal.isEmpty()?"":last.report()+"\n\n")+"SIMULAÇÃO · "+minutes+" min · leituras incompletas "+incomplete+"\n"+model.summary()+
+        journal.setText((hot?"Pausa térmica · calor elevado\n":lastHeat==2?"Calor moderado · intervalo de 8 s\n":"")+(last.signal.isEmpty()?"":last.report()+"\n\n")+"SIMULAÇÃO · "+minutes+" min · leituras incompletas "+incomplete+"\n"+model.summary()+
             "\n"+(pending.isEmpty()?"":"Em curso · "+pending+"\n")+history);
         journal.scrollTo(0,0);
     }
@@ -359,8 +358,8 @@ public final class MainActivity extends Activity {
                 ready=false;resetArea(); stop("Carregando a IQ…");
             }
             @Override public void onPageFinished(WebView v,String url){
-                if(hot)return;
                 ready=inRoom();
+                if(hot)return;
                 if(!running&&!paused){info.setText(ready?"Procurando gráfico…":"Conclua o acesso na página da IQ.");schedule(1300);}
             }
             @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError error){
@@ -376,14 +375,26 @@ public final class MainActivity extends Activity {
         checkHeat(power.getCurrentThermalStatus());
         if(!hot)web.loadUrl(ROOM);
     }
+    private int lastHeat=-1;
     private void checkHeat(int level){
-        if(level>=PowerManager.THERMAL_STATUS_MODERATE){
-            hot=true;paused=true;stop("Aquecimento detectado. Feche o app e aguarde o aparelho esfriar.");
+        boolean changed=lastHeat!=level;
+        lastHeat=level;
+        if(ThermalPolicy.pause(level)){
+            if(hot)return;
+            hot=true;paused=true;
+            if(showing)toggleJournal();
+            stop("Calor elevado · leitura suspensa. Aguarde o Galaxy esfriar.");
+            record(clock(System.currentTimeMillis())+" · Pausa térmica · nível Android "+level);
             hideCrop();web.onPause();web.pauseTimers();web.setVisibility(View.INVISIBLE);
         }else if(hot){
             hot=false;
-            if(foreground){web.setVisibility(View.VISIBLE);web.resumeTimers();web.onResume();}
-            if(web.getUrl()==null&&foreground)web.loadUrl(ROOM);info.setText("Leitura pausada. Retome quando o aparelho estiver frio.");
+            if(foreground){
+                web.setVisibility(View.VISIBLE);web.resumeTimers();web.onResume();
+                if(web.getUrl()==null)web.loadUrl(ROOM);
+            }
+            info.setText("Temperatura reduziu. Toque em Retomar para uma nova leitura.");
+        }else if(changed&&foreground&&level==PowerManager.THERMAL_STATUS_MODERATE){
+            Toast.makeText(this,"Calor moderado · capturas intermediárias a cada 8 s",Toast.LENGTH_SHORT).show();
         }
     }
     private void stop(String message){
