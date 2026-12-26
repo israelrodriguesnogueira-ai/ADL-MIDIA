@@ -59,6 +59,51 @@ public final class MainActivity extends Activity {
             }
         });
     }
+    // The review branch has no order submission or dialog confirmation call.
+    private void reviewIQ(long now){
+        final int token=generation;
+        final String title="3/3 · "+(forecast>0?"ACIMA":"ABAIXO")+" · "+clock(now);
+        final String fallback="Prévia local · Confira ativo, valor e prazo na IQ. Nenhum clique automático.";
+        last.delivery=fallback;save();
+        info.setText(title+"\n"+fallback);
+        if(paused||!foreground||hot||!hasWindowFocus()||practice==null||!inRoom())return;
+        String script=practice+"('review','',"+forecast+","+(System.currentTimeMillis()+1500L)+")";
+        web.evaluateJavascript(script,raw->{
+            if(token!=generation||paused||!foreground||hot||pending.isEmpty())return;
+            try{
+                org.json.JSONObject answer=new org.json.JSONObject(raw);
+                String fields=answer.optString("summary","");
+                if(!answer.optBoolean("ok")){
+                    last.delivery="Prévia local · "+answer.optString("reason","Dados indisponíveis")+" · "+fields;
+                    save();info.setText(title+" · Prévia local\n"+fields+"\nSem clique. Confira os dados na IQ.");
+                    return;
+                }
+                // Pause visual measurement while the platform may be obscuring the chart.
+                main.removeCallbacks(tick);
+                pending="";running=false;paused=true;
+                read.setText("Retomar");
+                last.delivery="Prévia solicitada · "+fields;
+                last.review="Confira a janela da IQ. Sem confirmação pelo AION.";
+                record(last.report());
+                info.setText(title+"\n"+fields+"\nConfira a janela da IQ antes de agir.");
+                main.postDelayed(()->{
+                    if(token!=generation||!foreground||hot||!paused||!hasWindowFocus()||!inRoom())return;
+                    web.evaluateJavascript(practice+"('inspect','',"+forecast+",0)",reply->{
+                        if(token!=generation||!foreground||hot||!paused)return;
+                        boolean shown=false;
+                        try{shown=new org.json.JSONObject(reply).optBoolean("ok");}
+                        catch(org.json.JSONException|NullPointerException ignored){}
+                        last.review=shown?"Janela detectada · só você confirma ou cancela na IQ.":
+                            "Janela não verificada · confira o histórico antes de repetir.";
+                        record(last.report());info.setText(title+"\n"+fields+"\n"+last.review);
+                    });
+                },900);
+            }catch(org.json.JSONException|NullPointerException ignored){
+                info.setText(title+"\nRetorno incerto. Confira a IQ antes de repetir.");
+                last.delivery="Retorno da prévia desconhecido";save();
+            }
+        });
+    }
     private void armDemo(){
         if(hot||checking)return;
         if(showing)toggleJournal();
@@ -261,7 +306,7 @@ public final class MainActivity extends Activity {
         root.addView(bar);
         info=new TextView(this);info.setTextColor(Color.WHITE);info.setTextSize(14);
         info.setPadding(dp(12),dp(6),dp(12),dp(6));info.setLines(3);info.setVerticalScrollBarEnabled(true);info.setMovementMethod(android.text.method.ScrollingMovementMethod.getInstance());
-        info.setText("Leitura automática. Demo verifica o bilhete sem interromper a análise.");
+        info.setText("Revisão automática. Só você confirma na IQ. Demo é um teste separado.");
         root.addView(info);
         journal=new TextView(this);journal.setTextColor(MINT);journal.setTextSize(14);
         journal.setPadding(dp(12),dp(6),dp(12),dp(6));journal.setLines(3);
@@ -340,7 +385,7 @@ public final class MainActivity extends Activity {
         if(web.getWidth()<100||web.getHeight()<100){schedule(1500);return;}
         count=0;noClick="Modo de leitura";retries.reset();generation++;running=true;
         read.setText("Pausar");
-        info.setText(!key.isEmpty()?"Demo · "+ticket+" · leitura em andamento":"Virtual · "+minutes+" min · mantenha ativo e escala. Para mudar o prazo, pause e segure Diário.");
+        info.setText(!key.isEmpty()?"Demo · "+ticket+" · leitura em andamento":"Revisão automática · mantenha o gráfico aberto. Confira a direção após 3/3.");
         main.postDelayed(tick,350);
     }
     private final Runnable tick=this::capture;
@@ -436,6 +481,7 @@ public final class MainActivity extends Activity {
         info.setTextColor(MINT);
         info.setText("VIRTUAL · 3/3 · hipótese de "+Lab.direction(forecast)+" · "+minutes+" min\nConferência "+clock(now+duration)+" · "+model.stage()+"\nSem clique · "+noClick);
         main.postDelayed(tick,Math.max(1,due-SystemClock.elapsedRealtime()));
+        if("Modo de leitura".equals(noClick))reviewIQ(now);
     }
     @Override public void onWindowFocusChanged(boolean focus){
         super.onWindowFocusChanged(focus);

@@ -21,6 +21,51 @@
  const enabled=e=>!e.matches(':disabled,[aria-disabled=true]')&&getComputedStyle(e).pointerEvents!=='none';
  const buttons=all(controls).filter(visible);
  const text=norm(document.body.innerText);
+ // Review is independent of the practice executor. Never select a submit or confirmation action.
+ if(command==='review'||command==='inspect'){
+   const blocked=reason=>({ok:false,reason,summary:''});
+   if(direction!==1&&direction!==-1)return blocked('Direção ausente');
+   const dialogs=all('dialog[open],[role=dialog],[role=alertdialog]').filter(visible);
+   const side=direction===1?'ACIMA':'ABAIXO',english=direction===1?'HIGHER':'LOWER';
+   if(command==='inspect'){
+     const modal=unique(dialogs);
+     if(!modal)return blocked('Janela da IQ não verificada');
+     const caption=label(modal);
+     const choices=buttons.filter(b=>modal.contains(b)&&enabled(b)).map(label);
+     const present=caption.includes(side)||caption.includes(english);
+     return {ok:present&&choices.some(x=>/^(CONFIRMAR|CONFIRM|CONFIRMAR ORDEM|CONFIRM ORDER)$/.test(x))
+       &&choices.some(x=>/^(CANCELAR|CANCEL)$/.test(x))};
+   }
+   if(dialogs.length||all('[role=menu],[aria-expanded=true],input[type=password]').some(visible))
+     return blocked('Outra janela aberta');
+   const pair=unique(all('[role=tab][aria-selected=true],[aria-current=true],[role=tab][aria-current=page]').filter(visible)
+     .map(e=>norm((e.innerText||'').split('\n')[0])).filter(x=>/^[A-Z]{3}\s*\/\s*[A-Z]{3}(?:\s*\(OTC\))?$/.test(x)));
+   const readField=(key,pattern)=>{
+     const input=unique(all('input:not([type=password])').filter(e=>visible(e)&&key.test(norm(e.getAttribute('aria-label')||e.labels?.[0]?.innerText||e.placeholder))));
+     const value=input?norm(input.value):'';
+     return pattern.test(value)?value:'';
+   };
+   const stake=readField(/^(INVEST|INVESTIMENTO|AMOUNT|VALOR)$/, /^(?:(?:R?\$|USD|BRL|€)\s*)?\d{1,6}(?:[.,]\d\d?)?$/);
+   const end=readField(/^(EXPIRACAO|VENCIMENTO|EXPIRATION|EXPIRY|EXPIRATION TIME)$/, /^(?:[01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/);
+   const summary=[pair||'Ativo na IQ',stake||'Valor na IQ',end||'Prazo na IQ'].join(' · ');
+   const local=reason=>({ok:false,reason,summary});
+   if(!pair||!stake||!/[1-9]/.test(stake)||!end)return local('Confira os campos na IQ');
+   if(/\b(ONE CLICK|1 CLICK|UM CLIQUE|1 CLIQUE)\b/.test(text.replace(/-/g,' ')))return local('Modo de envio ambíguo');
+   const matches=buttons.filter(b=>{
+     if(!b.matches('button[type="button"][aria-haspopup="dialog"]')||b.form||!enabled(b)||
+       b.closest('form,a,[role=link]')||b.hasAttribute('formaction')||b.hasAttribute('commandfor'))return false;
+     const name=norm(b.innerText);
+     const preview=['PRE-VISUALIZAR ORDEM '+side,'PREVIA DA ORDEM '+side,'ABRIR CONFIRMACAO '+side,
+       'PREVIEW '+english+' ORDER','OPEN '+english+' CONFIRMATION'];
+     const descriptions=[b.getAttribute('aria-label'),b.title].map(norm).filter(Boolean);
+     if(descriptions.some(t=>!preview.includes(t)&&t!==side&&t!==english))return false;
+     return preview.includes(name)||([side,english].includes(name)&&descriptions.some(t=>preview.includes(t)));
+   });
+   const b=unique(matches);
+   if(!b||Date.now()>deadline||!document.hasFocus())return local('Abertura de confirmação não verificada');
+   b.click();
+   return {ok:true,summary};
+ }
  const real=/\b(CONTA REAL|REAL ACCOUNT|REAL BALANCE|SALDO REAL|LIVE ACCOUNT|CONTA DE TORNEIO|TOURNAMENT ACCOUNT)\b/;
  if(real.test(text)||buttons.some(b=>real.test(label(b))))return fail('Conta real, torneio ou seletor de conta visível');
  if(all('dialog[open],[role=dialog],[role=menu],[aria-expanded=true],input[type=password]').some(visible))return fail('Feche menus ou janelas da IQ');

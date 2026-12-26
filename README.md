@@ -1,6 +1,10 @@
-# AION 1.4 • teste de compatibilidade
+# AION 1.5 • teste de compatibilidade
 
-Pacote de teste br.app.aion.practice14, independente do Lab. Nunca desative as proteções do Android. Este protótipo não foi validado contra a interface de produção da IQ. Não use com dinheiro real. A identidade do usuário não prova o saldo selecionado. A identificação é visual e semântica na página, sem garantia do servidor.
+Pacote de teste br.app.aion.review15, independente do Lab. Nunca desative as proteções do Android. Este protótipo não foi validado contra a interface de produção da IQ. Não use com dinheiro real. A identidade do usuário não prova o saldo selecionado. A identificação é visual e semântica na página, sem garantia do servidor.
+
+A revisão automática é o modo inicial. Ao completar 3/3 com direção definida, o AION prepara a prévia local. Só tenta abrir a janela nativa se encontrar um botão exclusivo de prévia ou um botão direcional explicitamente identificado como abertura de confirmação, com semântica de diálogo, sem envio de formulário, par de moedas selecionado, valor e expiração legíveis. A janela é inspecionada uma vez sem confirmar nem cancelar. Esses sinais são heurísticos, testados em tela sintética, e não garantem o comportamento da corretora. Não foi possível verificar a disponibilidade desses controles na plataforma em produção. Uma prévia local não é ordem pendente. Se o modo de um clique estiver ativo, um toque manual na direção pode enviar uma ordem imediatamente. Acompanhamento visual e prazo interno não reproduzem o prazo da IQ. Nenhuma repetição automática do clique de prévia se o retorno estiver incerto.
+
+Use a prática para validar e não ative o botão Demo para testar a revisão. Demo conserva o fluxo separado e opcional da versão anterior, que pode efetuar uma operação de prática. Para a revisão basta aguardar 3/3.
 
 O Diário mostra a última projeção definida por prazo com horário, estado do clique e conferência separados. Falta de clique não é falha de análise. A comparação de amostras considera todo o traçado extraído. O modelo continua exigindo dados comparáveis. Esta instalação não importa registros de versões anteriores.
 

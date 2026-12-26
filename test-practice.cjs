@@ -11,6 +11,38 @@ const fn=fs.readFileSync('app/src/main/assets/practice.js','utf8').trim();
  <button onclick="document.title+='h'">Histórico de trading</button>`}));
  await page.goto('https://iqoption.com/traderoom/');
  const run=(cmd,key='',dir=1,deadline=Date.now()+2000)=>page.evaluate(fn+'('+[cmd,key,dir,deadline].map(x=>JSON.stringify(x)).join(',')+')');
+ await page.evaluate(()=>{document.querySelector('#acc').innerText='Conta real';});
+ let local=await run('review');
+ assert(!local.ok&&local.summary.includes('16:15')&&local.summary.includes('EUR/JPY'));
+ assert.equal(await page.title(),'');
+ await page.evaluate(()=>{
+   const buttons=document.querySelectorAll('section button');
+   ['Acima','Abaixo'].forEach((d,i)=>{
+      const b=buttons[i];
+      b.type='button';b.setAttribute('aria-haspopup','dialog');b.setAttribute('aria-label','Abrir confirmação '+d);
+      b.onclick=()=>{
+        const dialog=document.createElement('dialog');
+        dialog.innerHTML=d+'<button onclick="document.title+=1">Confirmar</button><button onclick="document.title+=2">Cancelar</button>';
+        document.body.appendChild(dialog);dialog.showModal();
+      };
+   });
+ });
+ assert(!(await run('review','',1,0)).ok);
+ await page.evaluate(()=>{document.querySelector('section button').type='submit'});
+ assert(!(await run('review')).ok);
+ await page.evaluate(()=>{document.querySelector('section button').type='button';document.body.insertAdjacentHTML('beforeend','<span id="one">Um clique</span>')});
+ assert(!(await run('review')).ok);
+ await page.evaluate(()=>document.querySelector('#one').remove());
+ for(const side of [1,-1]){
+   assert((await run('review','',side)).ok);
+   assert((await run('inspect','',side)).ok);
+   assert(!(await run('inspect','',-side)).ok);
+   assert(!(await run('review','',side)).ok);
+   assert.equal(await page.title(),'');
+   await page.evaluate(()=>document.querySelector('dialog').remove());
+ }
+ console.log('Revisao: janela nas duas direcoes, sem confirmar, sem envio direto OK');
+ await page.reload();
  console.log(await page.locator('#acc').innerText());const check=await run('check');console.log(check.summary||check.reason);assert(check.ok);
  for(const [sel,change] of [['#acc',"e.innerHTML='Conta real<br>$ 500'"],['#acc',"e.innerHTML='$ 500'"],['#value',"e.value='10'"],['[role=tab]',"e.innerText='USD/CAD'"],['section',"e.innerHTML+='<button>Acima</button>'"],['section',"e.hidden=true"],['section',"e.innerHTML+='<div>Saldo real</div>'"]]){
   await page.evaluate("(()=>{const e=document.querySelector('"+sel+"');"+change+"})()");
