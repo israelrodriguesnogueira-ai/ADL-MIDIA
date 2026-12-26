@@ -19,6 +19,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService analyze=Executors.newSingleThreadExecutor();
     private final Reader.Sample[] samples=new Reader.Sample[3];
     private WebView web;
+    private Updates updates;
     private TextView info;
     private Button read,format,area;
     private Crop crop;
@@ -296,7 +297,7 @@ public final class MainActivity extends Activity {
             paused=!paused;hideCrop();
             stop(paused?"Leitura pausada.":"Buscando o gráfico…");schedule(250);
         });
-        Button reload=button("IQ",v->{if(!hot){paused=false;resetArea();web.loadUrl(ROOM);}});
+        Button reload=button("IQ",v->{if(updates!=null&&updates.available()){updates.offer();return;}if(!hot){paused=false;resetArea();web.loadUrl(ROOM);}});
         try(java.io.InputStream input=getAssets().open("practice.js");
             java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){
             byte[] buf=new byte[4096];int len;
@@ -313,9 +314,13 @@ public final class MainActivity extends Activity {
         }
         read.setTextColor(INK);read.setBackgroundColor(MINT);
         root.addView(bar);
+        updates=new Updates(this,reload,()->foreground&&!hot&&!isFinishing()&&!isDestroyed(),()->{
+            paused=true;stop("Atualização solicitada. Toque em Retomar para voltar.");
+        });
+        reload.setOnLongClickListener(v->{updates.check(true);return true;});
         info=new TextView(this);info.setTextColor(Color.WHITE);info.setTextSize(14);
         info.setPadding(dp(12),dp(6),dp(12),dp(6));info.setLines(3);info.setVerticalScrollBarEnabled(true);info.setMovementMethod(android.text.method.ScrollingMovementMethod.getInstance());
-        info.setText("Revisão automática. Só você confirma na IQ. Demo é um teste separado.");
+        info.setText("AION Galaxy · Segure IQ para consultar atualizações.");
         root.addView(info);
         journal=new TextView(this);journal.setTextColor(MINT);journal.setTextSize(14);
         journal.setPadding(dp(12),dp(6),dp(12),dp(6));journal.setLines(3);
@@ -507,7 +512,7 @@ public final class MainActivity extends Activity {
         super.onResume();foreground=true;
         power.addThermalStatusListener(getMainExecutor(),temperature);
         checkHeat(power.getCurrentThermalStatus());
-        if(!hot){web.setVisibility(View.VISIBLE);web.onResume();web.resumeTimers();schedule(1200);}
+        if(!hot){web.setVisibility(View.VISIBLE);web.onResume();web.resumeTimers();schedule(1200);updates.check(false);}
     }
     @Override protected void onPause(){
         foreground=false;power.removeThermalStatusListener(temperature);
