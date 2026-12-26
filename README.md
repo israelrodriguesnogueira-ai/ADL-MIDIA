@@ -24,3 +24,7 @@ Android 10 ou posterior. Com Android Studio e SDK 35 instalados no Windows, exec
 Também é possível abrir a pasta no Android Studio e compilar o módulo app com Gradle 8.11.1 e JDK 17 ou 21. A saída fica em app/build/outputs/apk/debug/app-debug.apk. Mantenha a chave de assinatura para atualizações.
 
 O arquivo Check.java contém testes do leitor de gráficos e não faz parte do APK.
+
+## Teste de compilação no GitHub
+
+A ramificação de teste gera um pacote temporário chamado AION-Android na aba Actions. O fluxo executa o teste local com dados sintéticos, verifica a assinatura do APK e imprime o SHA-256. A chave de teste é temporária e não é a chave do monitor anterior. O pacote não instala nem desativa o serviço antigo. Não há acesso a segredos da conta no fluxo de compilação.
