@@ -1,0 +1,42 @@
+name: AION Galaxy - leitor local
+on:
+  push:
+    branches: [aion-android-build-20261226]
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+          cache-disabled: true
+      - name: Testar o leitor
+        run: |
+          javac -d "$RUNNER_TEMP/test" app/src/main/java/br/app/aion/Reader.java Check.java
+          java -cp "$RUNNER_TEMP/test" br.app.aion.Check
+      - name: Compilar e verificar o APK de teste
+        run: |
+          set -euo pipefail
+          gradle --no-daemon :app:assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk AION.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --verbose --print-certs AION.apk
+          "$tools/aapt" dump badging AION.apk | grep -E 'package:|sdkVersion|targetSdkVersion|application-label:|uses-permission:'
+          if "$tools/aapt" dump badging AION.apk | grep -q 'application-debuggable'; then exit 1; fi
+          sha256sum AION.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AION-Android
+          path: AION.apk
+          if-no-files-found: error
+          retention-days: 7
