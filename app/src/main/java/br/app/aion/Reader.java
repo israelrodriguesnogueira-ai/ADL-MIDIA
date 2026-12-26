@@ -20,8 +20,9 @@ final class Reader {
             double variation=0;
             for(int i=1;i<n;i++) variation+=Math.abs(y[i]-y[i-1]);
             noise=variation/(n-1);
-            fingerprint=Arrays.hashCode(Arrays.copyOfRange(y,n-10,n));
+            fingerprint=Arrays.hashCode(trace);
         }
+        boolean sameTrace(Sample other){return line==other.line&&Arrays.equals(trace,other.trace);}
         static double mean(int[] a,int from,int to){
             double s=0;
             for(int i=from;i<to;i++)s+=a[i];
@@ -141,7 +142,7 @@ final class Lab {
     // Fit the shared history to account for scrolling and vertical rescaling.
     // Exclude both endpoints from the fit so the target is never an anchor.
     static Match align(Reader.Sample a,Reader.Sample b){
-        if(a==null||b==null||a.line!=b.line||a.fingerprint==b.fingerprint)return null;
+        if(a==null||b==null||a.line!=b.line||a.sameTrace(b))return null;
         int min=Math.min(a.n,b.n),required=Math.max(a.line?22:9,(int)(min*.48));
         Match best=new Match();
         double[] loss=new double[a.n+b.n+1];Arrays.fill(loss,Double.POSITIVE_INFINITY);
@@ -199,7 +200,7 @@ final class Lab {
         String stage(){return (phase<BLOCK?"Ajuste ":"Validação ")+(phase%BLOCK+1)+"/"+BLOCK;}
         String settle(double[] f,int forecast,int alt,int actual){
             if(forecast==0){skipped++;return "Sem projeção";}
-            if(actual==0){invalid++;return "Inconclusiva";}
+            if(actual==0){invalid++;return "Sem desfecho visual";}
             scored++;if(actual==forecast)hits++;
             String result=forecast==actual?"Acerto":"Erro";
             if(phase<BLOCK){
@@ -222,7 +223,7 @@ final class Lab {
         String summary(){
             return "v"+version+" · "+stage()+" · "+hits+" acertos / "+(scored-hits)+" erros"+
              (scored==0?"":" ("+Math.round(100.0*hits/scored)+"%)")+"\nValidação da regra ativa "+validationHits+"/"+validationN+
-             " · Inconclusivas "+invalid+" · Puladas "+skipped;
+             " · Sem desfecho visual "+invalid+" · Puladas "+skipped;
         }
         String save(){
             StringBuilder s=new StringBuilder();
@@ -250,4 +251,16 @@ final class RetryWindow {
     private int misses;
     void reset(){misses=0;}
     boolean preserve(int count){return count>0&&count<3&&++misses<=3;}
+}
+
+// The immutable prediction cannot be overwritten by a delivery failure or a missing result.
+final class Projection {
+    final String signal;
+    String delivery,review;
+    Projection(String signal,String delivery,String review){
+        this.signal=signal;this.delivery=delivery;this.review=review;
+    }
+    String report(){
+        return signal.isEmpty()?"":signal+"\nExecução · "+delivery+"\nConferência · "+review;
+    }
 }

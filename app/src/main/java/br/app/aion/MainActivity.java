@@ -30,6 +30,15 @@ public final class MainActivity extends Activity {
     private String practice,key="",ticket="";
     private Button demo;
     private boolean checking,armed;
+    private Projection last=new Projection("","","");
+    private String noClick;
+    private int incomplete;
+    private boolean awaitingIQ;
+    private void receipt(String status){
+        awaitingIQ=false;
+        last.delivery=status;
+        record(last.signal+" · "+status);
+    }
     private final RetryWindow retries=new RetryWindow();
     private long armUntil;
     private void disarm(){
@@ -53,7 +62,7 @@ public final class MainActivity extends Activity {
     private void armDemo(){
         if(hot||checking)return;
         if(showing)toggleJournal();
-        if(armed){disarm();info.setText("Clique desativado. Leitura mantida.");return;}
+        if(armed){noClick="Ativação cancelada";disarm();info.setText("Clique desativado. Leitura mantida.");return;}
         if(!pending.isEmpty()){info.setText("Conferência virtual pendente. Ative Demo na próxima leitura.");return;}
         if(paused||!running||count>=3){info.setText("Ative Demo durante a leitura.");return;}
         if(!key.isEmpty()&&SystemClock.elapsedRealtime()<armUntil){
@@ -61,14 +70,15 @@ public final class MainActivity extends Activity {
             info.setText("Demo · "+ticket+" · um clique após 3/3. Toque em Cancelar para desativar.");
             return;
         }
-        disarm();checking=true;
+        noClick="Verificação não concluída";disarm();checking=true;
         callIQ("check",0,r->{
             checking=false;
             if(!running||count>=3||!pending.isEmpty())return;
             if(!r.optBoolean("ok")||r.optString("key").isEmpty()){
-                info.setText("Leitura "+count+"/3 mantida · sem clique · "+r.optString("reason","Demo não verificada"));return;
+                noClick=r.optString("reason","Prática não verificada");
+                info.setText("Leitura "+count+"/3 mantida · sem clique · "+noClick);return;
             }
-            key=r.optString("key");ticket=r.optString("summary");
+            noClick="Ativação não confirmada";key=r.optString("key");ticket=r.optString("summary");
             armUntil=SystemClock.elapsedRealtime()+90000L;
             demo.setText("Ativar");
             info.setText(ticket+" · Toque em Ativar para 1 clique automático na prática após 3/3, com a expiração da IQ.");
@@ -76,23 +86,24 @@ public final class MainActivity extends Activity {
     }
     private void demoSignal(long now){
         if(SystemClock.elapsedRealtime()>armUntil||!foreground||hot||!hasWindowFocus()){
-            disarm();stop("3/3 · "+Lab.direction(forecast)+" · Demo expirada. Sem clique.");schedule(15000);return;
+            receipt("Sem clique · ativação expirada");disarm();stop("3/3 · "+Lab.direction(forecast)+" · Demo expirada. Sem clique.");schedule(15000);return;
         }
         final String row="Demo · "+clock(now)+" · "+ticket+" · "+Lab.direction(forecast);
-        record(row+" · intenção registrada, sem confirmação.");
+        last.delivery="Solicitação em curso · aceite desconhecido";
+        awaitingIQ=true;save();
         if(paused){stop("Não foi possível registrar a intenção.");return;}
         checking=true;
         info.setText("3/3 · "+Lab.direction(forecast)+" · verificando modo de prática…");
         int attempt=generation;
         main.postDelayed(()->{
             if(generation==attempt&&running&&count==3&&pending.isEmpty()){
-                disarm();stop("3/3 · "+Lab.direction(forecast)+" · retorno incerto. Confira Histórico na IQ.");schedule(15000);
+                receipt("Retorno incerto · não repetir sem conferir a IQ");disarm();stop("3/3 · "+Lab.direction(forecast)+" · retorno incerto. Confira Histórico na IQ.");schedule(15000);
             }
         },6000);
         callIQ("send",forecast,r->{
             boolean sent=r.optBoolean("ok");
             String result=sent?"Clique solicitado · aceite não confirmado":"Sem clique · "+r.optString("reason");
-            record(row+" · "+result);
+            receipt(result);
             disarm();if(sent)paused=true;stop("3/3 · "+result+"\n"+row);if(!sent)schedule(15000);
             if(sent){
                 int guard=generation;
@@ -118,13 +129,15 @@ public final class MainActivity extends Activity {
         return android.text.format.DateFormat.format("dd/MM HH:mm:ss",t).toString();
     }
     private void display(){
-        journal.setText("SIMULAÇÃO · "+minutes+" min · medidas em pixels\n"+model.summary()+
+        journal.setText((last.signal.isEmpty()?"":last.report()+"\n\n")+"SIMULAÇÃO · "+minutes+" min · leituras incompletas "+incomplete+"\n"+model.summary()+
             "\n"+(pending.isEmpty()?"":"Em curso · "+pending+"\n")+history);
         journal.scrollTo(0,0);
     }
     private boolean save(){
         display();
         boolean ok=db.edit().putString("state",model.save()).putString("pending",pending)
+            .putString("signal",last.signal).putString("delivery",last.delivery).putString("review",last.review)
+            .putInt("incomplete",incomplete).putBoolean("awaitingIQ",awaitingIQ)
             .putString("history",history).putInt("minutes",minutes).commit();
         if(!ok){paused=true;info.setText("Falha ao salvar. Leitura pausada.");}
         return ok;
@@ -137,8 +150,8 @@ public final class MainActivity extends Activity {
     }
     private void cancelPending(String why){
         if(pending.isEmpty())return;
-        String prior=pending;pending="";model.invalid++;
-        record(prior+"\nInconclusiva · "+why);
+        String prior=pending;pending="";model.invalid++;last.review="Medição interrompida · "+why;
+        record(prior+"\n"+last.review);
     }
     private void toggleJournal(){
         showing=!showing;
@@ -160,6 +173,10 @@ public final class MainActivity extends Activity {
         db=getSharedPreferences("lab-"+minutes,0);
         model=Lab.Model.load(db.getString("state",""));
         pending=db.getString("pending","");history=db.getString("history","");
+        last=new Projection(db.getString("signal",""),db.getString("delivery",""),db.getString("review",""));
+        incomplete=db.getInt("incomplete",0);
+        awaitingIQ=db.getBoolean("awaitingIQ",false);
+        if(awaitingIQ)receipt("Retorno incerto após reinício · confira a IQ");
         cancelPending("aplicativo reiniciado");display();
     }
     private final Runnable launch=this::autoStart;
@@ -256,7 +273,7 @@ public final class MainActivity extends Activity {
         web=new WebView(this);
         web.setOnTouchListener((v,e)->{
             if(e.getActionMasked()==MotionEvent.ACTION_DOWN&&!key.isEmpty()){
-                disarm();info.setText("Interação na IQ. Leitura mantida, demo desativada.");
+                noClick="Interação na IQ";disarm();info.setText("Interação na IQ. Leitura mantida, demo desativada.");
             }
             return false;
         });
@@ -305,6 +322,7 @@ public final class MainActivity extends Activity {
         }
     }
     private void stop(String message){
+        if(awaitingIQ)receipt("Retorno incerto · confira a IQ");
         disarm();
         cancelPending(message);running=false;generation++;main.removeCallbacks(tick);
         main.removeCallbacks(launch);
@@ -320,7 +338,7 @@ public final class MainActivity extends Activity {
         if(!ready||!inRoom()){info.setText("Abra a sala da IQ antes de iniciar.");return;}
         if(paused||crop.getVisibility()==View.VISIBLE)return;
         if(web.getWidth()<100||web.getHeight()<100){schedule(1500);return;}
-        count=0;retries.reset();generation++;running=true;
+        count=0;noClick="Modo de leitura";retries.reset();generation++;running=true;
         read.setText("Pausar");
         info.setText(!key.isEmpty()?"Demo · "+ticket+" · leitura em andamento":"Virtual · "+minutes+" min · mantenha ativo e escala. Para mudar o prazo, pause e segure Diário.");
         main.postDelayed(tick,350);
@@ -359,7 +377,7 @@ public final class MainActivity extends Activity {
             main.postDelayed(tick,3000);return;
         }
         if(pending.isEmpty()&&count>0&&count<3){
-            model.invalid++;record(clock(System.currentTimeMillis())+" · Inconclusiva em "+count+"/3 · "+reason);
+            incomplete++;record(clock(System.currentTimeMillis())+" · Leitura incompleta em "+count+"/3 · "+reason);
         }
         misses=Math.min(4,misses+1);
         int seconds=misses*3;
@@ -376,12 +394,12 @@ public final class MainActivity extends Activity {
             String outcome=model.settle(features,forecast,alt,actual);
             String detail=captured-due>2000?"captura atrasada":match==null?"histórico incompatível ou repetido":
                 "Δ visual "+Math.round(match.delta)+" px"+(actual==0?" · abaixo da margem":"");
-            String row=pending;pending="";
+            String row=pending;pending="";last.review="Visual · "+outcome+" · "+detail;
             record(row+"\n"+clock(System.currentTimeMillis())+" · "+detail+" · "+outcome);
             stop("Virtual · "+outcome+" · "+detail+"\n"+model.summary());schedule(15000);return;
         }
         if(s==null){retry("Procurando linha ou velas.");return;}
-        if(count>0&&(s.line!=samples[0].line||s.fingerprint==samples[count-1].fingerprint)){
+        if(count>0&&(s.line!=samples[0].line||s.sameTrace(samples[count-1]))){
             retry("Formato alterado ou imagem repetida.");return;
         }
         retries.reset();samples[count++]=s;
@@ -392,7 +410,7 @@ public final class MainActivity extends Activity {
         features=Lab.features(samples[0],samples[1],samples[2]);
         long now=System.currentTimeMillis();misses=0;
         if(features==null){
-            model.invalid++;record(clock(now)+" · Inconclusiva · históricos incompatíveis");
+            incomplete++;record(clock(now)+" · Sem análise · históricos incompatíveis");
             stop("3/3 · Sem referência estável. Nova rodada em 15 s.");schedule(15000);return;
         }
         forecast=model.predict(features);alt=model.alternative(features);
@@ -400,6 +418,11 @@ public final class MainActivity extends Activity {
             model.skipped++;record(clock(now)+" · Pulada · movimento indefinido");
             stop("3/3 · Sem projeção · nova rodada em 15 s.");schedule(15000);return;
         }
+        last=new Projection(clock(now)+" · 3/3 · "+Lab.direction(forecast)+" · v"+model.version,
+            armed?"Ainda não enviada · "+ticket:"Sem clique · "+noClick,
+            armed?"Verificar no histórico da IQ":"Visual em "+minutes+" min");
+        record(last.report());
+        if(paused){stop("Falha ao registrar a projeção. Sem clique.");return;}
         if(armed){demoSignal(now);return;}
         disarm();
         long duration=minutes*60000L;
@@ -411,7 +434,7 @@ public final class MainActivity extends Activity {
                 features[0],features[1],features[2],features[3]);
         if(!save()){stop("Falha ao registrar. Leitura pausada.");return;}
         info.setTextColor(MINT);
-        info.setText("VIRTUAL · 3/3 · hipótese de "+Lab.direction(forecast)+" · "+minutes+" min\nConferência "+clock(now+duration)+" · "+model.stage()+"\nMantenha o mesmo gráfico aberto. Sem ordem.");
+        info.setText("VIRTUAL · 3/3 · hipótese de "+Lab.direction(forecast)+" · "+minutes+" min\nConferência "+clock(now+duration)+" · "+model.stage()+"\nSem clique · "+noClick);
         main.postDelayed(tick,Math.max(1,due-SystemClock.elapsedRealtime()));
     }
     @Override public void onWindowFocusChanged(boolean focus){

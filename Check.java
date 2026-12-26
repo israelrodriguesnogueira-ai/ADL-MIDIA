@@ -11,6 +11,17 @@ public class Check {
  }
  static void lab(){
   Lab.Model m=new Lab.Model();
+  Reader.Sample source=trace(0,0);int[] edit=source.trace.clone();edit[4]+=12;
+  ok(!source.sameTrace(new Reader.Sample(true,edit,edit.length)));
+  ok(source.sameTrace(trace(0,0)));
+  String state=m.save();
+  Projection entry=new Projection("3/3 alta","pendente","sem resultado");
+  for(String delivery:new String[]{"Sem clique","Retorno incerto","Clique solicitado"}){
+   entry.delivery=delivery;entry.review="Medição interrompida";
+   ok(entry.report().contains("3/3 alta")&&entry.report().contains(delivery));
+   ok(state.equals(m.save()));
+  }
+  System.out.println("Projecao preservada e comparacao integral OK");
   Reader.Sample a=trace(0,0),b=trace(2,0),c=trace(4,4);
   double[] f=Lab.features(a,b,c);ok(f!=null);
   int forecast=m.predict(f);ok(forecast==1);
