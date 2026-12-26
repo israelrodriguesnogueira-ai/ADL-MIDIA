@@ -28,6 +28,63 @@ public final class MainActivity extends Activity {
     private int count,generation,mode;
     private boolean paused;
     private int misses;
+    private android.content.SharedPreferences db;
+    private Lab.Model model;
+    private double[] features;
+    private int forecast,alt,minutes;
+    private long due;
+    private String pending="",history="";
+    private boolean showing;
+    private TextView journal;
+    private Button log;
+    private String clock(long t){
+        return android.text.format.DateFormat.format("dd/MM HH:mm:ss",t).toString();
+    }
+    private void display(){
+        journal.setText("SIMULAÇÃO · "+minutes+" min · medidas em pixels\n"+model.summary()+
+            "\n"+(pending.isEmpty()?"":"Em curso · "+pending+"\n")+history);
+        journal.scrollTo(0,0);
+    }
+    private boolean save(){
+        display();
+        boolean ok=db.edit().putString("state",model.save()).putString("pending",pending)
+            .putString("history",history).putInt("minutes",minutes).commit();
+        if(!ok){paused=true;info.setText("Falha ao salvar. Leitura pausada.");}
+        return ok;
+    }
+    private void record(String row){
+        history=row+"\n\n"+history;
+        int pos=history.indexOf("\n\n",12000);
+        if(pos>=0)history=history.substring(0,pos+2);
+        save();
+    }
+    private void cancelPending(String why){
+        if(pending.isEmpty())return;
+        String prior=pending;pending="";model.invalid++;
+        record(prior+"\nInconclusiva · "+why);
+    }
+    private void toggleJournal(){
+        showing=!showing;
+        journal.setVisibility(showing?View.VISIBLE:View.GONE);
+        info.setVisibility(showing?View.GONE:View.VISIBLE);
+        log.setText(showing?"Voltar":"Diário");display();
+    }
+    private void chooseTime(){
+        if(!paused){Toast.makeText(this,"Pause antes de mudar o prazo.",Toast.LENGTH_SHORT).show();return;}
+        new android.app.AlertDialog.Builder(this).setTitle("Prazo virtual após a 3ª leitura")
+          .setItems(new String[]{"1 minuto","5 minutos","10 minutos"},(dialog,i)->{
+            int next=new int[]{1,5,10}[i];if(next==minutes)return;
+            getSharedPreferences("lab",0).edit().putInt("horizon",next).commit();
+            minutes=next;openLab();log.setText(showing?"Voltar":"Diário");
+            info.setText("Prazo virtual "+minutes+" min. Toque em Retomar.");
+          }).show();
+    }
+    private void openLab(){
+        db=getSharedPreferences("lab-"+minutes,0);
+        model=Lab.Model.load(db.getString("state",""));
+        pending=db.getString("pending","");history=db.getString("history","");
+        cancelPending("aplicativo reiniciado");display();
+    }
     private final Runnable launch=this::autoStart;
     private void autoStart(){
         if(paused||hot||!foreground||running||!hasWindowFocus()||crop.getVisibility()==View.VISIBLE)return;
@@ -91,8 +148,11 @@ public final class MainActivity extends Activity {
             paused=!paused;hideCrop();
             stop(paused?"Leitura pausada.":"Buscando o gráfico…");schedule(250);
         });
-        Button reload=button("Abrir IQ",v->{if(!hot){paused=false;resetArea();web.loadUrl(ROOM);}});
-        for(Button b:new Button[]{reload,area,format,read}){
+        Button reload=button("IQ",v->{if(!hot){paused=false;resetArea();web.loadUrl(ROOM);}});
+        log=button("Diário",v->toggleJournal());
+        log.setOnLongClickListener(v->{chooseTime();return true;});
+        for(Button b:new Button[]{reload,area,format,log,read}){
+            b.setTextSize(12);b.setPadding(1,0,1,0);
             LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,dp(46),1);
             params.setMargins(1,1,1,1);bar.addView(b,params);
         }
@@ -100,8 +160,14 @@ public final class MainActivity extends Activity {
         root.addView(bar);
         info=new TextView(this);info.setTextColor(Color.WHITE);info.setTextSize(14);
         info.setPadding(dp(12),dp(6),dp(12),dp(6));info.setLines(3);info.setVerticalScrollBarEnabled(true);info.setMovementMethod(android.text.method.ScrollingMovementMethod.getInstance());
-        info.setText("AION Auto · Aguardando o gráfico. Leitura local, sem ordens.");
+        info.setText("AION Lab · Aguardando o gráfico. Leitura local, sem ordens.");
         root.addView(info);
+        journal=new TextView(this);journal.setTextColor(MINT);journal.setTextSize(14);
+        journal.setPadding(dp(12),dp(6),dp(12),dp(6));journal.setLines(3);
+        journal.setVerticalScrollBarEnabled(true);
+        journal.setMovementMethod(android.text.method.ScrollingMovementMethod.getInstance());
+        journal.setVisibility(View.GONE);root.addView(journal);
+        minutes=getSharedPreferences("lab",0).getInt("horizon",10);openLab();
         FrameLayout stage=new FrameLayout(this);
         web=new WebView(this);
         WebSettings prefs=web.getSettings();
@@ -149,7 +215,7 @@ public final class MainActivity extends Activity {
         }
     }
     private void stop(String message){
-        running=false;generation++;main.removeCallbacks(tick);
+        cancelPending(message);running=false;generation++;main.removeCallbacks(tick);
         main.removeCallbacks(launch);
         if(info!=null)info.setTextColor(Color.WHITE);
         if(read!=null){read.setText(paused?"Retomar":"Pausar");}
@@ -165,7 +231,7 @@ public final class MainActivity extends Activity {
         if(web.getWidth()<100||web.getHeight()<100){schedule(1500);return;}
         count=0;generation++;running=true;
         read.setText("Pausar");
-        info.setText("AION · Lendo o gráfico. Mantenha o mesmo ativo e tamanho.");
+        info.setText("Virtual · "+minutes+" min · mantenha ativo e escala. Para mudar o prazo, pause e segure Diário.");
         main.postDelayed(tick,350);
     }
     private final Runnable tick=this::capture;
@@ -176,6 +242,8 @@ public final class MainActivity extends Activity {
         if(!hasWindowFocus()||!foreground||!inRoom()||!web.isShown()||(roi!=null&&(roi.right>web.getWidth()||roi.bottom>web.getHeight()))){
             resetArea();schedule(1800);return;
         }
+        long captured=SystemClock.elapsedRealtime();
+        if(!pending.isEmpty()&&captured<due){main.postDelayed(tick,due-captured);return;}
         int token=generation,selectedMode=mode;
         boolean manual=roi!=null;Rect r=manual?new Rect(roi):new Rect(0,0,web.getWidth(),web.getHeight());int[] xy=new int[2];web.getLocationInWindow(xy);r.offset(xy[0],xy[1]);
         float ratio=Math.min(1f,Math.min(900f/Math.max(r.width(),r.height()),540f/Math.min(r.width(),r.height())));
@@ -189,7 +257,7 @@ public final class MainActivity extends Activity {
                     int[] pixels=new int[w*h];
                     image.getPixels(pixels,0,w,0,0,w,h);image.recycle();
                     Reader.Sample sample=Reader.find(pixels,w,h,selectedMode,manual);
-                    main.post(()->{if(token==generation&&running)accept(sample);});
+                    main.post(()->{if(token==generation&&running)accept(sample,captured);});
                 });
             },main);
         }catch(IllegalArgumentException e){image.recycle();resetArea();schedule(1600);}
@@ -200,24 +268,51 @@ public final class MainActivity extends Activity {
         stop(reason+" Nova tentativa em "+seconds+" s.");
         schedule(seconds*1000L);
     }
-    private void accept(Reader.Sample s){
+    private void accept(Reader.Sample s,long captured){
         checkHeat(power.getCurrentThermalStatus());
         if(!running)return;
         if(!hasWindowFocus()||!inRoom()){stop("Aguardando a sala.");schedule(2500);return;}
+        if(!pending.isEmpty()){
+            Lab.Match match=Lab.align(samples[2],s);
+            int actual=Lab.outcome(match,captured-due);
+            String outcome=model.settle(features,forecast,alt,actual);
+            String detail=captured-due>2000?"captura atrasada":match==null?"histórico incompatível ou repetido":
+                "Δ visual "+Math.round(match.delta)+" px"+(actual==0?" · abaixo da margem":"");
+            String row=pending;pending="";
+            record(row+"\n"+clock(System.currentTimeMillis())+" · "+detail+" · "+outcome);
+            stop("Virtual · "+outcome+" · "+detail+"\n"+model.summary());schedule(15000);return;
+        }
         if(s==null){retry("Procurando linha ou velas.");return;}
         if(count>0&&(s.line!=samples[0].line||s.fingerprint==samples[count-1].fingerprint)){
             retry("Formato alterado ou imagem repetida.");return;
         }
         samples[count++]=s;
         if(count<3){
-            info.setText("Leitura "+count+"/3 · "+(s.line?"Linha":"Velas")+" · próxima em 5 s");
-            main.postDelayed(tick,5000);return;
+            info.setText("Leitura "+count+"/3 · "+(s.line?"Linha":"Velas")+" · próxima em 24 s");
+            main.postDelayed(tick,Lab.SAMPLE_MS);return;
         }
-        String result=Reader.describe(samples[0],samples[1],samples[2]);
-        String clock=android.text.format.DateFormat.format("HH:mm:ss",System.currentTimeMillis()).toString();
-        misses=0;
-        stop(clock+" · 3/3 · "+result+" · "+(s.line?"Linha":"Velas")+"\nSem ordem. Próxima rodada em 30 s.");
-        info.setTextColor(MINT);schedule(30000);
+        features=Lab.features(samples[0],samples[1],samples[2]);
+        long now=System.currentTimeMillis();misses=0;
+        if(features==null){
+            model.invalid++;record(clock(now)+" · Inconclusiva · históricos incompatíveis");
+            stop("Sem referência estável. Nova rodada em 15 s.");schedule(15000);return;
+        }
+        forecast=model.predict(features);alt=model.alternative(features);
+        if(forecast==0){
+            model.skipped++;record(clock(now)+" · Pulada · movimento indefinido");
+            stop("Sem projeção · nova rodada em 15 s.");schedule(15000);return;
+        }
+        long duration=minutes*60000L;
+        due=SystemClock.elapsedRealtime()+duration;
+        pending=clock(now)+" → "+clock(now+duration)+" · "+(s.line?"linha":"velas")+
+            " · v"+model.version+" "+Lab.direction(forecast)+" · "+model.stage()+
+            " · alternativa "+Lab.direction(alt)+" · referência y="+s.trace[s.n-1]+" px"+
+            String.format(java.util.Locale.ROOT," · tendência %.2f, deslocamento %.2f, impulso %.2f, posição %.2f",
+                features[0],features[1],features[2],features[3]);
+        if(!save()){stop("Falha ao registrar. Leitura pausada.");return;}
+        info.setTextColor(MINT);
+        info.setText("VIRTUAL · 3/3 · hipótese de "+Lab.direction(forecast)+" · "+minutes+" min\nConferência "+clock(now+duration)+" · "+model.stage()+"\nMantenha o mesmo gráfico aberto. Sem ordem.");
+        main.postDelayed(tick,Math.max(1,due-SystemClock.elapsedRealtime()));
     }
     @Override public void onWindowFocusChanged(boolean focus){
         super.onWindowFocusChanged(focus);

@@ -1,21 +1,21 @@
-# AION Auto 1.1 para Android
+# AION Lab 1.2 • Android 10+
 
-Esta versão de teste usa o pacote br.app.aion.auto e uma assinatura temporária. Pode coexistir com AION, com sessão independente. Não desative proteções do Android. Ainda requer validação no dispositivo.
+Teste local com assinatura temporária, pacote br.app.aion.lab. Instalação separada do AION Auto. Não desative proteções do Android. Não há ordens, saldo simulado nem integração com a confirmação da corretora.
 
-Abra AION Auto e entre na sala oficial da IQ se necessário. Em primeiro plano, o app tenta localizar a curva clara ou as velas verdes e vermelhas na região central do gráfico. Em uma janela vertical, pressupõe a sala girada no sentido horário. A opção Área permite ajustar o recorte. Auto área restaura o modo automático. Mantenha o mesmo ativo e escala durante a rodada. A detecção é heurística e pode falhar com menus, outras cores ou outra disposição dos painéis.
+## Rodadas
 
-São três amostras com intervalo de cinco segundos. Depois do diagnóstico, uma nova rodada começa em 30 segundos. Se o gráfico faltar ou se repetir, a espera aumenta até 12 segundos. Pausar interrompe as capturas. Sair da tela ou girar o aparelho interrompe a rodada. Aquecimento moderado exige retomada manual após esfriar. O consumo térmico no Galaxy ainda precisa ser medido.
+Abra a sala da IQ, mantenha o mesmo ativo e escala em primeiro plano. O leitor procura uma linha clara ou velas verdes/vermelhas no centro do gráfico. Em janela vertical pressupõe a sala girada no sentido horário. Área permite correção opcional. São três capturas separadas por 24 segundos. Se a imagem estiver ausente ou congelada, tenta novamente. A interrupção do app, troca de orientação ou pausa invalida uma projeção aberta. O estado térmico moderado pausa o app até esfriar e o usuário retomar.
 
-A captura local inclui a janela da sala, limitada a 900 por 540 ou o inverso. As imagens ficam só em memória. A página carrega diretamente da IQ. O relatório descreve o movimento passado. O app não prevê vencimentos, não envia ordens e não controla confirmações da corretora.
+A janela virtual padrão é de 10 minutos a partir da projeção. Para mudar, toque em Pausar, segure Diário, escolha 1, 5 ou 10 minutos e toque em Retomar. Cada prazo tem um modelo independente. Toque em Diário para ver os registros recentes e role o texto dentro da faixa. Voltar retorna ao acompanhamento. O app não mantém a tela ligada.
 
-## Compilação
+O aplicativo não conhece o ativo, a escala, o prazo da IQ ou a cotação. Ele confronta o fim do traçado (centro da última vela no modo velas) com uma referência visual anterior. Pressupõe histórico comum suficiente para alinhar escala e deslocamento. Uma projeção pode ser classificada incorretamente. Alterações de escala, troca de ativo, menus, pouco histórico, atraso da página e repetições podem distorcer o resultado. Prefira mostrar um intervalo superior ao prazo da simulação. Sem correspondência, com atraso da captura superior a dois segundos ou movimento abaixo da margem, a rodada é inconclusiva.
 
-Android 10 ou posterior. Com Android Studio e SDK 35 instalados no Windows, execute **Gerar-APK.cmd**. Ele usa o Java do Android Studio e Gradle 8.11.1, verificando o SHA-256 da distribuição oficial. Exige internet para baixar as dependências de compilação. O pacote local de teste usa a assinatura de desenvolvimento gerada no computador, com depuração do aplicativo desativada.
+## Experimento
 
-Também é possível abrir a pasta no Android Studio e compilar o módulo app com Gradle 8.11.1 e JDK 17 ou 21. A saída fica em app/build/outputs/apk/debug/app-debug.apk. Mantenha a chave de assinatura para atualizações.
+O diário salva referência visual, horários, fase, versão, projeções ativa e alternativa e quatro sinais normalizados antes da conferência. A hipótese usa tendência, deslocamento, impulso recente e posição entre extremos, escalados pela variação do traçado. O prazo determina quando medir o resultado e qual conjunto de pesos usar. Escore absoluto abaixo de 0,18 pula a janela. O ajuste da alternativa usa dez desfechos válidos, com atualização dos pesos pelo erro. Nos dez resultados válidos seguintes os dois modelos ficam fixos nas mesmas janelas selecionadas pela regra ativa. A alternativa substitui a regra se acertar pelo menos sete e superar a ativa. Critério experimental sem garantia de desempenho. O placar geral inclui as duas fases. A validação da regra ativa conta apenas os blocos de comparação. Tentativas anteriores às três amostras válidas não são projeções.
 
-O arquivo Check.java contém testes do leitor de gráficos e não faz parte do APK.
+Histórico recente limitado a cerca de 12 mil caracteres por prazo. Pesos e totais locais persistem entre sessões. Cada prazo agrupa todos os gráficos analisados. A análise visual não salva nem transmite imagens. A página da IQ usa sua própria conexão. Sem serviço em segundo plano, ADB ou Termux.
 
-## Teste de compilação no GitHub
+## Teste de compilação
 
-A ramificação de teste gera um pacote temporário chamado AION-Android na aba Actions. O fluxo executa o teste local com dados sintéticos, verifica a assinatura do APK e imprime o SHA-256. A chave de teste é temporária e não é a chave do monitor anterior. O pacote não instala nem desativa o serviço antigo. Não há acesso a segredos da conta no fluxo de compilação.
+Gradle 8.11.1, SDK 35, JDK 17. O fluxo no GitHub testa o leitor e a simulação com dados sintéticos, compila e verifica a assinatura temporária. Testes locais não medem acurácia de mercado ou consumo no aparelho.

@@ -10,8 +10,10 @@ final class Reader {
         final int n;
         final double trend, recent, noise;
         final int fingerprint;
+        final int[] trace;
         Sample(boolean isLine, int[] y, int count) {
             line=isLine; n=count;
+            trace=Arrays.copyOf(y,n);
             int k=Math.max(3,n/5);
             trend=mean(y,0,k)-mean(y,n-k,n);
             recent=mean(y,n-6,n-3)-mean(y,n-3,n);
@@ -125,5 +127,121 @@ final class Reader {
         if(d==0||Math.abs(c.trend)<=2*c.noise||Math.signum(c.recent)!=d||
            (Math.signum(a.trend)!=d&&Math.signum(b.trend)!=d))return "Movimento inconclusivo";
         return d>0?"Alta observada":"Queda observada";
+    }
+}
+
+// Visual measurements only. Never use screen pixels as quoted market prices.
+final class Lab {
+    static final int BLOCK=10;
+    static final long SAMPLE_MS=24000;
+    static final class Match {
+        double error=Double.POSITIVE_INFINITY,delta;
+        int shift;
+    }
+    // Fit the shared history to account for scrolling and vertical rescaling.
+    // Exclude both endpoints from the fit so the target is never an anchor.
+    static Match align(Reader.Sample a,Reader.Sample b){
+        if(a==null||b==null||a.line!=b.line||a.fingerprint==b.fingerprint)return null;
+        int min=Math.min(a.n,b.n),required=Math.max(a.line?22:9,(int)(min*.48));
+        Match best=new Match();
+        double[] loss=new double[a.n+b.n+1];Arrays.fill(loss,Double.POSITIVE_INFINITY);
+        for(int k=3-b.n;k<a.n;k++){
+            int lo=Math.max(0,-k),hi=Math.min(b.n-2,a.n-2-k),n=hi-lo;
+            if(n<required||b.n-a.n+k< -1)continue;
+            double sx=0,sy=0,xx=0,xy=0,yy=0;
+            for(int i=lo;i<hi;i++){
+                double x=a.trace[i+k],y=b.trace[i];
+                sx+=x;sy+=y;xx+=x*x;xy+=x*y;yy+=y*y;
+            }
+            xx-=sx*sx/n;xy-=sx*sy/n;yy-=sy*sy/n;
+            if(xx<9*n||yy<9*n||xy<=0||xy*xy<.90*xx*yy)continue;
+            double gain=xy/xx,offset=(sy-gain*sx)/n;
+            if(gain<.45||gain>2.2)continue;
+            double err=Math.sqrt(Math.max(0,yy-xy*gain)/n);
+            if(err>Math.max(3,Math.min(7,b.noise*1.25)))continue;
+            loss[k+b.n]=err;
+            if(err<best.error){
+                best.error=err;best.shift=k;
+                best.delta=gain*a.trace[a.n-1]+offset-b.trace[b.n-1];
+            }
+        }
+        if(!Double.isFinite(best.error))return null;
+        for(int i=0;i<loss.length;i++)
+            if(Math.abs(i-b.n-best.shift)>2&&loss[i]<=best.error+.35)return null;
+        return best;
+    }
+    static double unit(double v){return Math.max(-1,Math.min(1,v));}
+    static double[] features(Reader.Sample a,Reader.Sample b,Reader.Sample c){
+        Match first=align(a,b),second=align(b,c);
+        if(first==null||second==null)return null;
+        double noise=Math.max(1,(a.noise+b.noise+c.noise)/3);
+        int low=Integer.MAX_VALUE,high=Integer.MIN_VALUE;
+        for(int y:c.trace){low=Math.min(low,y);high=Math.max(high,y);}
+        double position=(high+low-2.0*c.trace[c.n-1])/Math.max(1,high-low);
+        return new double[]{unit((a.trend+b.trend+c.trend)/(24*noise)),
+          unit((first.delta+second.delta)/(5*noise)),unit(c.recent/(3*noise)),position};
+    }
+    static int outcome(Match m,long lateness){
+        if(m==null||lateness<0||lateness>2000||Math.abs(m.delta)<=Math.max(2,2*m.error))return 0;
+        return m.delta>0?1:-1;
+    }
+    static String direction(int d){return d==0?"sem projeção":d>0?"alta":"queda";}
+    static class Model {
+        double[] active={.35,.3,.2,.15},trial=active.clone();
+        int scored,hits,skipped,invalid,phase,baseWins,trialWins,version,validationN,validationHits;
+        static double score(double[] weights,double[] f){
+            double s=0;for(int i=0;i<4;i++)s+=weights[i]*f[i];return s;
+        }
+        int predict(double[] f){
+            double s=score(active,f);return Math.abs(s)<.18?0:s>0?1:-1;
+        }
+        int alternative(double[] f){return score(trial,f)>0?1:-1;}
+        String stage(){return (phase<BLOCK?"Ajuste ":"Validação ")+(phase%BLOCK+1)+"/"+BLOCK;}
+        String settle(double[] f,int forecast,int alt,int actual){
+            if(forecast==0){skipped++;return "Sem projeção";}
+            if(actual==0){invalid++;return "Inconclusiva";}
+            scored++;if(actual==forecast)hits++;
+            String result=forecast==actual?"Acerto":"Erro";
+            if(phase<BLOCK){
+                double gradient=actual-Math.tanh(score(trial,f));
+                for(int i=0;i<4;i++)trial[i]=unit(trial[i]+.12*gradient*f[i]);
+            }else{
+                validationN++;
+                if(actual==forecast){baseWins++;validationHits++;}
+                if(actual==alt)trialWins++;
+            }
+            if(++phase==2*BLOCK){
+                boolean change=trialWins>baseWins&&trialWins>=7;
+                result+=" · atual "+baseWins+"/10, teste "+trialWins+"/10";
+                if(change){active=trial.clone();version++;result+=" · troca para v"+version;}
+                else result+=" · mantido v"+version;
+                trial=active.clone();phase=baseWins=trialWins=0;
+            }
+            return result;
+        }
+        String summary(){
+            return "v"+version+" · "+stage()+" · "+hits+" acertos / "+(scored-hits)+" erros"+
+             (scored==0?"":" ("+Math.round(100.0*hits/scored)+"%)")+"\nValidação da regra ativa "+validationHits+"/"+validationN+
+             " · Inconclusivas "+invalid+" · Puladas "+skipped;
+        }
+        String save(){
+            StringBuilder s=new StringBuilder();
+            for(int x:new int[]{scored,hits,skipped,invalid,phase,baseWins,trialWins,version,validationN,validationHits})s.append(x).append(",");
+            for(double x:active)s.append(x).append(",");
+            for(double x:trial)s.append(x).append(",");
+            return s.toString();
+        }
+        static Model load(String s){
+            Model m=new Model();if(s.isEmpty())return m;
+            String[] a=s.split(",");int i=0;
+            m.scored=Integer.parseInt(a[i++]);m.hits=Integer.parseInt(a[i++]);
+            m.skipped=Integer.parseInt(a[i++]);m.invalid=Integer.parseInt(a[i++]);
+            m.phase=Integer.parseInt(a[i++]);m.baseWins=Integer.parseInt(a[i++]);
+            m.trialWins=Integer.parseInt(a[i++]);m.version=Integer.parseInt(a[i++]);
+            m.validationN=Integer.parseInt(a[i++]);m.validationHits=Integer.parseInt(a[i++]);
+            for(int j=0;j<4;j++)m.active[j]=Double.parseDouble(a[i++]);
+            for(int j=0;j<4;j++)m.trial[j]=Double.parseDouble(a[i++]);
+            return m;
+        }
     }
 }

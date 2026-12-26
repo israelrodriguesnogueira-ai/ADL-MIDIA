@@ -1,6 +1,43 @@
 package br.app.aion;
 import java.nio.file.*;
 public class Check {
+ static Reader.Sample trace(int shift,int jump){
+  int[] y=new int[92];
+  for(int i=0;i<y.length;i++){
+   int j=i+shift;y[i]=(int)(190-j*.62+8*Math.sin(j*.2)+5*Math.sin(j*.46));
+   if(i>=89)y[i]-=jump;
+  }
+  return new Reader.Sample(true,y,y.length);
+ }
+ static void lab(){
+  Lab.Model m=new Lab.Model();
+  Reader.Sample a=trace(0,0),b=trace(2,0),c=trace(4,4);
+  double[] f=Lab.features(a,b,c);ok(f!=null);
+  int forecast=m.predict(f);ok(forecast==1);
+  Lab.Match up=Lab.align(c,trace(20,15)),down=Lab.align(c,trace(20,-40));
+  ok(Lab.outcome(up,10)==1&&Lab.outcome(down,10)==-1);
+  ok(Lab.outcome(up,2001)==0&&Lab.outcome(up,-1)==0);
+  ok(Lab.align(c,c)==null&&Lab.align(c,frame(2,0))==null);
+  ok(m.predict(new double[4])==0);
+  String initial=m.save();
+  m.settle(f,forecast,m.alternative(f),0);ok(m.invalid==1&&m.scored==0);
+  for(int i=0;i<10;i++)m.settle(f,m.predict(f),m.alternative(f),-1);
+  ok(m.phase==10&&m.predict(f)==1&&m.alternative(f)==-1);
+  m=Lab.Model.load(m.save());
+  double[] frozen=m.trial.clone();
+  for(int i=0;i<10;i++){
+   int prediction=m.predict(f),trial=m.alternative(f);
+   ok(prediction==1&&trial==-1);
+   m.settle(f,prediction,trial,i<8?-1:1);
+   ok(java.util.Arrays.equals(frozen,m.trial));
+  }
+  ok(m.version==1&&m.predict(f)==-1&&m.validationN==10&&m.validationHits==2);
+  ok(Lab.Model.load(m.save()).save().equals(m.save()));
+  Lab.Model keep=Lab.Model.load(initial);
+  for(int i=0;i<20;i++)keep.settle(f,keep.predict(f),keep.alternative(f),i<10?-1:1);
+  ok(keep.version==0&&keep.scored==20&&keep.validationHits==10);
+  System.out.println("Simulações OK: deslocamento, direção, prazo, registro, ajuste, validação e rejeição");
+ }
  static void ok(boolean yes){if(!yes)throw new AssertionError();}
  static Reader.Sample frame(int mode,int offset){
   int w=600,h=240;
@@ -19,6 +56,7 @@ public class Check {
   return Reader.analyze(rgb,w,h,0);
  }
  public static void main(String[] a)throws Exception{
+  lab();
   ok(frame(0,0)==null&&frame(3,0)==null);
   for(int i=1;i<=2;i++){
    Reader.Sample s=frame(i,0),b=frame(i,2),c=frame(i,4);
