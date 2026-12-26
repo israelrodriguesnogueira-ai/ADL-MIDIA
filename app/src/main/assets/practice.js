@@ -43,7 +43,7 @@
    if(!a.length)return 0;
    return a.every(x=>rise.includes(x))?1:a.every(x=>fall.includes(x))?-1:0;
  };
- const text=norm(document.body.innerText);
+ 
  // Review is independent of the practice executor. Never select a submit or confirmation action.
  if(command==='review'||command==='inspect'){
    const blocked=reason=>({ok:false,reason,summary:''});
@@ -66,16 +66,16 @@
    const pair=unique(all('[role=tab][aria-selected=true],[aria-current=true],[role=tab][aria-current=page]').filter(visible)
      .map(e=>norm((e.innerText||'').split('\n')[0])).filter(x=>/^[A-Z]{3}\s*\/\s*[A-Z]{3}(?:\s*\(OTC\))?$/.test(x)));
    const readField=(key,pattern)=>{
-     const input=unique(all('input:not([type=password])').filter(e=>visible(e)&&key.test(norm(e.getAttribute('aria-label')||e.labels?.[0]?.innerText||e.placeholder))));
+     const input=unique(all('input:not([type=password])').filter(e=>visible(e)&&key.test(norm(e.getAttribute('aria-label')||e.labels?.[0]?.innerText||e.placeholder).replace(/\s*\((?:R?\$|USD|BRL|€)\)$/,''))));
      const value=input?norm(input.value):'';
      return pattern.test(value)?value:'';
    };
    const stake=readField(/^(INVEST|INVESTIMENTO|AMOUNT|VALOR|IMPORTE|INVERSION|MONTANT|IMPORTO|BETRAG|СУММА|TUTAR|JUMLAH|المبلغ|金额|金額)$/, /^(?:(?:R?\$|USD|BRL|€)\s*)?\d{1,6}(?:[.,]\d\d?)?$/);
-   const end=readField(/^(EXPIRACAO|VENCIMENTO|EXPIRATION|EXPIRY|EXPIRATION TIME|EXPIRACION|SCADENZA|ABLAUF|ЭКСПИРАЦИЯ)$/, /^(?:[01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/);
+   const end=readField(/^(HORARIO|EXPIRACAO|VENCIMENTO|EXPIRATION|EXPIRY|EXPIRATION TIME|EXPIRACION|SCADENZA|ABLAUF|ЭКСПИРАЦИЯ)$/, /^(?:[01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/);
    const summary=[pair||'Ativo na IQ',stake||'Valor na IQ',end||'Prazo na IQ'].join(' · ');
    const local=reason=>({ok:false,reason,summary});
    if(!pair||!stake||!/[1-9]/.test(stake))return local('Confira os campos na IQ');
-   if(/(ONE CLICK|1 CLICK|UM CLIQUE|1 CLIQUE|UN CLIC|1 CLIC|UN CLICK|EIN KLICK|ОДИН КЛИК|TEK TIK|SATU KLIK|نقرة واحدة|一键交易|ワンクリック)/.test([text,...buttons.map(b=>norm(b.getAttribute('aria-label')))].join(' ').replace(/[-‑–]/g,' ')))return local('Modo de envio ambíguo');
+   if(/(ONE CLICK|1 CLICK|UM CLIQUE|1 CLIQUE|UN CLIC|1 CLIC|UN CLICK|EIN KLICK|ОДИН КЛИК|TEK TIK|SATU KLIK|نقرة واحدة|一键交易|ワンクリック)/.test([norm(document.body.innerText),...buttons.map(b=>norm(b.getAttribute('aria-label')))].join(' ').replace(/[-‑–]/g,' ')))return local('Modo de envio ambíguo');
    const matches=buttons.filter(b=>{
      if(!b.matches('button[type="button"][aria-haspopup="dialog"]')||b.form||!enabled(b)||
        b.closest('form,a,[role=link]')||b.hasAttribute('formaction')||b.hasAttribute('commandfor'))return false;
@@ -92,6 +92,7 @@
    b.click();
    return {ok:true,summary};
  }
+ const text=norm(document.body.innerText);
  const real=/\b(CONTA REAL|REAL ACCOUNT|REAL BALANCE|SALDO REAL|LIVE ACCOUNT|CONTA DE TORNEIO|TOURNAMENT ACCOUNT)\b/;
  if(real.test(text)||buttons.some(b=>real.test(label(b))))return fail('Conta real, torneio ou seletor de conta visível');
  if(all('dialog[open],[role=dialog],[role=menu],[aria-expanded=true],input[type=password]').some(visible))return fail('Feche menus ou janelas da IQ');

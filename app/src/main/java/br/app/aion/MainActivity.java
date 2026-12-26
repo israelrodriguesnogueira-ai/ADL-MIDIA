@@ -44,7 +44,7 @@ public final class MainActivity extends Activity {
     private long armUntil;
     private void disarm(){
         key="";ticket="";checking=false;armed=false;
-        if(demo!=null)demo.setText("Demo");
+        if(demo!=null)demo.setText("Prévia");
     }
     private void callIQ(String op,int side,java.util.function.Consumer<org.json.JSONObject> cb){
         if(!foreground||hot||!inRoom()||!hasWindowFocus()||practice==null){
@@ -76,7 +76,7 @@ public final class MainActivity extends Activity {
                 String fields=answer.optString("summary","");
                 if(!answer.optBoolean("ok")){
                     last.delivery="Prévia local · "+answer.optString("reason","Dados indisponíveis")+" · "+fields;
-                    save();info.setText(title+" · Prévia local\n"+fields+"\nSem clique. Confira os dados na IQ.");
+                    save();info.setText(title+" · Prévia local\n"+fields+"\nSem clique · "+answer.optString("reason","Confira na IQ"));
                     return;
                 }
                 // Pause visual measurement while the platform may be obscuring the chart.
@@ -109,8 +109,8 @@ public final class MainActivity extends Activity {
         if(hot||checking)return;
         if(showing)toggleJournal();
         if(armed){noClick="Ativação cancelada";disarm();info.setText("Clique desativado. Leitura mantida.");return;}
-        if(!pending.isEmpty()){info.setText("Conferência virtual pendente. Ative Demo na próxima leitura.");return;}
-        if(paused||!running||count>=3){info.setText("Ative Demo durante a leitura.");return;}
+        if(!pending.isEmpty()){info.setText("Conferência virtual pendente. Segure Prévia para Demo na próxima leitura.");return;}
+        if(paused||!running||count>=3){info.setText("Segure Prévia para Demo durante a leitura.");return;}
         if(!key.isEmpty()&&SystemClock.elapsedRealtime()<armUntil){
             armed=true;demo.setText("Cancelar");
             info.setText("Demo · "+ticket+" · um clique após 3/3. Toque em Cancelar para desativar.");
@@ -126,8 +126,8 @@ public final class MainActivity extends Activity {
             }
             noClick="Ativação não confirmada";key=r.optString("key");ticket=r.optString("summary");
             armUntil=SystemClock.elapsedRealtime()+90000L;
-            demo.setText("Ativar");
-            info.setText(ticket+" · Toque em Ativar para 1 clique automático na prática após 3/3, com a expiração da IQ.");
+            demo.setText("Demo");
+            info.setText(ticket+" · Toque em Demo para 1 clique automático na prática após 3/3, com a expiração da IQ.");
         });
     }
     private void demoSignal(long now){
@@ -294,6 +294,7 @@ public final class MainActivity extends Activity {
         });
         read=button("Pausar",v->{
             if(hot)return;
+            if(showing)toggleJournal();
             paused=!paused;hideCrop();
             stop(paused?"Leitura pausada.":"Buscando o gráfico…");schedule(250);
         });
@@ -304,12 +305,17 @@ public final class MainActivity extends Activity {
             while((len=input.read(buf))!=-1)out.write(buf,0,len);
             practice=out.toString("UTF-8").trim();
         }catch(java.io.IOException e){practice=null;}
-        demo=button("Demo",v->armDemo());
+        demo=button("Prévia",v->{
+            if(armed||!key.isEmpty()){armDemo();return;}
+            if(showing)toggleJournal();
+            Toast.makeText(this,"Prévia automática após 3/3 em qualquer conta. Você confirma na IQ. Segure Prévia para o modo Demo opcional.",Toast.LENGTH_LONG).show();
+        });
+        demo.setOnLongClickListener(v->{if(!armed&&key.isEmpty())armDemo();return true;});
         log=button("Diário",v->toggleJournal());
         log.setOnLongClickListener(v->{chooseTime();return true;});
         for(Button b:new Button[]{reload,area,format,log,demo,read}){
             b.setTextSize(12);b.setPadding(1,0,1,0);
-            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,dp(46),1);
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,dp(40),1);
             params.setMargins(1,1,1,1);bar.addView(b,params);
         }
         read.setTextColor(INK);read.setBackgroundColor(MINT);
@@ -318,8 +324,8 @@ public final class MainActivity extends Activity {
             paused=true;stop("Atualização solicitada. Toque em Retomar para voltar.");
         });
         reload.setOnLongClickListener(v->{updates.check(true);return true;});
-        info=new TextView(this);info.setTextColor(Color.WHITE);info.setTextSize(14);
-        info.setPadding(dp(12),dp(6),dp(12),dp(6));info.setLines(3);info.setVerticalScrollBarEnabled(true);info.setMovementMethod(android.text.method.ScrollingMovementMethod.getInstance());
+        info=new TextView(this);info.setTextColor(Color.WHITE);info.setTextSize(12);
+        info.setPadding(dp(8),dp(2),dp(8),dp(2));info.setLines(3);info.setVerticalScrollBarEnabled(true);info.setMovementMethod(android.text.method.ScrollingMovementMethod.getInstance());
         info.setText("AION Galaxy · Segure IQ para consultar atualizações.");
         root.addView(info);
         journal=new TextView(this);journal.setTextColor(MINT);journal.setTextSize(14);
@@ -399,7 +405,7 @@ public final class MainActivity extends Activity {
         if(web.getWidth()<100||web.getHeight()<100){schedule(1500);return;}
         live=new LiveTrack();count=0;noClick="Modo de leitura";retries.reset();generation++;running=true;
         read.setText("Pausar");
-        info.setText(!key.isEmpty()?"Demo · "+ticket+" · leitura em andamento":"Revisão automática · mantenha o gráfico aberto. Confira a direção após 3/3.");
+        info.setText(!key.isEmpty()?"Demo · "+ticket+" · leitura em andamento":"Prévia automática · qualquer conta · você confirma na IQ.");
         main.postDelayed(tick,350);
     }
     private final Runnable tick=this::capture;
@@ -500,7 +506,8 @@ public final class MainActivity extends Activity {
         info.setTextColor(MINT);
         info.setText("VIRTUAL · 3/3 · hipótese de "+Lab.direction(forecast)+" · "+minutes+" min\nConferência "+clock(now+duration)+" · "+model.stage()+"\nSem clique · "+noClick);
         main.postDelayed(tick,Math.max(1,due-SystemClock.elapsedRealtime()));
-        if("Modo de leitura".equals(noClick))reviewIQ(now);
+        // Account metadata cannot veto review. Respect explicit cancellation and user interaction.
+        if(!"Ativação cancelada".equals(noClick)&&!"Interação na IQ".equals(noClick))reviewIQ(now);
     }
     @Override public void onWindowFocusChanged(boolean focus){
         super.onWindowFocusChanged(focus);

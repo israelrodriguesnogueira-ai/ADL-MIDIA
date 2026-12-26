@@ -41,6 +41,22 @@ const fn=fs.readFileSync('app/src/main/assets/practice.js','utf8').trim();
    assert.equal(await page.title(),'');
    await page.evaluate(()=>document.querySelector('dialog').remove());
  }
+ for(const account of ['Conta demo','Conta real','Perfil',null]){
+   await page.evaluate(a=>{
+     const b=document.querySelector('#acc');
+     if(a===null)b.remove();else b.textContent=a;
+     document.querySelector('#value').setAttribute('aria-label','Valor ($)');
+     document.querySelector('#time').setAttribute('aria-label','Horário');
+   },account);
+   for(const side of [1,-1]){
+     const result=await run('review','',side);
+     assert(result.ok&&result.summary.includes('16:15')&&result.summary.includes('$ 6'));
+     assert((await run('inspect','',side)).ok);
+     assert.equal(await page.title(),'');
+     await page.evaluate(()=>document.querySelector('dialog').remove());
+   }
+ }
+ console.log('Preview with practice, real, profile and absent selector OK');
  for(const names of [['Higher','Lower'],['Up','Down'],['Call','Put']]){
    await page.evaluate(names=>{
      const b=document.querySelectorAll('section button');
