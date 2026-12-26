@@ -245,3 +245,9 @@ final class Lab {
         }
     }
 }
+
+final class RetryWindow {
+    private int misses;
+    void reset(){misses=0;}
+    boolean preserve(int count){return count>0&&count<3&&++misses<=3;}
+}

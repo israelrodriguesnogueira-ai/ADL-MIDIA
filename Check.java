@@ -56,6 +56,9 @@ public class Check {
   return Reader.analyze(rgb,w,h,0);
  }
  public static void main(String[] a)throws Exception{
+  RetryWindow retries=new RetryWindow();ok(!retries.preserve(0));
+  for(int stage=1;stage<=2;stage++){retries.reset();for(int t=1;t<=3;t++)ok(retries.preserve(stage));ok(!retries.preserve(stage));}
+  ok(!retries.preserve(3));System.out.println("Retencao de amostra 1 e 2 OK");
   lab();
   ok(frame(0,0)==null&&frame(3,0)==null);
   for(int i=1;i<=2;i++){

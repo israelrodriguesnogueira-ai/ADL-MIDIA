@@ -29,15 +29,16 @@ public final class MainActivity extends Activity {
     private boolean paused;
     private String practice,key="",ticket="";
     private Button demo;
-    private boolean checking;
+    private boolean checking,armed;
+    private final RetryWindow retries=new RetryWindow();
     private long armUntil;
     private void disarm(){
-        key="";ticket="";checking=false;
+        key="";ticket="";checking=false;armed=false;
         if(demo!=null)demo.setText("Demo");
     }
     private void callIQ(String op,int side,java.util.function.Consumer<org.json.JSONObject> cb){
         if(!foreground||hot||!inRoom()||!hasWindowFocus()||practice==null){
-            disarm();paused=true;stop("Sala indisponível. Sem confirmação da IQ.");return;
+            disarm();info.setText("Sala indisponível. Sem confirmação da IQ.");return;
         }
         int token=generation;
         String script=practice+"("+org.json.JSONObject.quote(op)+","+org.json.JSONObject.quote(key)+","+side+","+(System.currentTimeMillis()+1800L)+")";
@@ -45,48 +46,54 @@ public final class MainActivity extends Activity {
             if(token!=generation)return;
             try{cb.accept(new org.json.JSONObject(answer));}
             catch(org.json.JSONException|NullPointerException e){
-                disarm();paused=true;stop("Resposta indisponível. Confira o histórico antes de repetir.");
+                disarm();info.setText("Resposta indisponível. Confira o histórico antes de repetir.");
             }
         });
     }
     private void armDemo(){
         if(hot||checking)return;
-        if(!key.isEmpty()){paused=true;stop("Demo cancelada.");return;}
         if(showing)toggleJournal();
-        paused=true;hideCrop();stop("Verificando saldo de prática e parâmetros da IQ…");
-        checking=true;
+        if(armed){disarm();info.setText("Clique desativado. Leitura mantida.");return;}
+        if(!pending.isEmpty()){info.setText("Conferência virtual pendente. Ative Demo na próxima leitura.");return;}
+        if(paused||!running||count>=3){info.setText("Ative Demo durante a leitura.");return;}
+        if(!key.isEmpty()&&SystemClock.elapsedRealtime()<armUntil){
+            armed=true;demo.setText("Cancelar");
+            info.setText("Demo · "+ticket+" · um clique após 3/3. Toque em Cancelar para desativar.");
+            return;
+        }
+        disarm();checking=true;
         callIQ("check",0,r->{
             checking=false;
+            if(!running||count>=3||!pending.isEmpty())return;
             if(!r.optBoolean("ok")||r.optString("key").isEmpty()){
-                info.setText("Sem clique · "+r.optString("reason","Demo não verificada"));return;
+                info.setText("Leitura "+count+"/3 mantida · sem clique · "+r.optString("reason","Demo não verificada"));return;
             }
-            final int guard=generation;
-            new android.app.AlertDialog.Builder(this).setTitle("Uma tentativa na prática")
-              .setMessage(r.optString("summary")+"\nApós três leituras, o AION poderá clicar uma vez em Acima ou Abaixo. Vale a expiração da IQ. Use somente saldo de prática.")
-              .setNegativeButton("Cancelar",null)
-              .setPositiveButton("Ativar demo",(dialog,i)->{
-                  if(hot||!foreground||guard!=generation)return;
-                  key=r.optString("key");ticket=r.optString("summary");
-                  armUntil=SystemClock.elapsedRealtime()+90000L;
-                  paused=false;demo.setText("Cancelar");read.setText("Pausar");
-                  info.setText("Demo · "+ticket+" · aguardando leitura.");schedule(800);
-              }).show();
+            key=r.optString("key");ticket=r.optString("summary");
+            armUntil=SystemClock.elapsedRealtime()+90000L;
+            demo.setText("Ativar");
+            info.setText(ticket+" · Toque em Ativar para 1 clique automático na prática após 3/3, com a expiração da IQ.");
         });
     }
     private void demoSignal(long now){
         if(SystemClock.elapsedRealtime()>armUntil||!foreground||hot||!hasWindowFocus()){
-            paused=true;stop("Demo expirada. Sem clique.");return;
+            disarm();stop("3/3 · "+Lab.direction(forecast)+" · Demo expirada. Sem clique.");schedule(15000);return;
         }
         final String row="Demo · "+clock(now)+" · "+ticket+" · "+Lab.direction(forecast);
         record(row+" · intenção registrada, sem confirmação.");
         if(paused){stop("Não foi possível registrar a intenção.");return;}
-        paused=true;checking=true;running=false;
-        info.setText("Demo · verificando a conta novamente…");
+        checking=true;
+        info.setText("3/3 · "+Lab.direction(forecast)+" · conferindo saldo de prática…");
+        int attempt=generation;
+        main.postDelayed(()->{
+            if(generation==attempt&&running&&count==3&&pending.isEmpty()){
+                disarm();stop("3/3 · "+Lab.direction(forecast)+" · retorno incerto. Confira Histórico na IQ.");schedule(15000);
+            }
+        },6000);
         callIQ("send",forecast,r->{
             boolean sent=r.optBoolean("ok");
             String result=sent?"Clique solicitado · aceite não confirmado":"Sem clique · "+r.optString("reason");
             record(row+" · "+result);
-            disarm();stop(result+"\n"+row);
+            disarm();if(sent)paused=true;stop("3/3 · "+result+"\n"+row);if(!sent)schedule(15000);
             if(sent){
                 int guard=generation;
                 main.postDelayed(()->{
@@ -237,7 +244,7 @@ public final class MainActivity extends Activity {
         root.addView(bar);
         info=new TextView(this);info.setTextColor(Color.WHITE);info.setTextSize(14);
         info.setPadding(dp(12),dp(6),dp(12),dp(6));info.setLines(3);info.setVerticalScrollBarEnabled(true);info.setMovementMethod(android.text.method.ScrollingMovementMethod.getInstance());
-        info.setText("Leitura local. Demo ativa uma tentativa na conta de prática.");
+        info.setText("Leitura automática. Demo verifica o bilhete sem interromper a análise.");
         root.addView(info);
         journal=new TextView(this);journal.setTextColor(MINT);journal.setTextSize(14);
         journal.setPadding(dp(12),dp(6),dp(12),dp(6));journal.setLines(3);
@@ -249,7 +256,7 @@ public final class MainActivity extends Activity {
         web=new WebView(this);
         web.setOnTouchListener((v,e)->{
             if(e.getActionMasked()==MotionEvent.ACTION_DOWN&&!key.isEmpty()){
-                paused=true;stop("Interação na IQ. Confira o histórico.");
+                disarm();info.setText("Interação na IQ. Leitura mantida, demo desativada.");
             }
             return false;
         });
@@ -298,7 +305,7 @@ public final class MainActivity extends Activity {
         }
     }
     private void stop(String message){
-        if(!key.isEmpty()){paused=true;message="Demo encerrada · "+message;}disarm();
+        disarm();
         cancelPending(message);running=false;generation++;main.removeCallbacks(tick);
         main.removeCallbacks(launch);
         if(info!=null)info.setTextColor(Color.WHITE);
@@ -313,7 +320,7 @@ public final class MainActivity extends Activity {
         if(!ready||!inRoom()){info.setText("Abra a sala da IQ antes de iniciar.");return;}
         if(paused||crop.getVisibility()==View.VISIBLE)return;
         if(web.getWidth()<100||web.getHeight()<100){schedule(1500);return;}
-        count=0;generation++;running=true;
+        count=0;retries.reset();generation++;running=true;
         read.setText("Pausar");
         info.setText(!key.isEmpty()?"Demo · "+ticket+" · leitura em andamento":"Virtual · "+minutes+" min · mantenha ativo e escala. Para mudar o prazo, pause e segure Diário.");
         main.postDelayed(tick,350);
@@ -347,6 +354,13 @@ public final class MainActivity extends Activity {
         }catch(IllegalArgumentException e){image.recycle();resetArea();schedule(1600);}
     }
     private void retry(String reason){
+        if(pending.isEmpty()&&retries.preserve(count)){
+            info.setText(reason+" Mantendo "+count+"/3. Nova captura em 3 s.");
+            main.postDelayed(tick,3000);return;
+        }
+        if(pending.isEmpty()&&count>0&&count<3){
+            model.invalid++;record(clock(System.currentTimeMillis())+" · Inconclusiva em "+count+"/3 · "+reason);
+        }
         misses=Math.min(4,misses+1);
         int seconds=misses*3;
         stop(reason+" Nova tentativa em "+seconds+" s.");
@@ -370,23 +384,24 @@ public final class MainActivity extends Activity {
         if(count>0&&(s.line!=samples[0].line||s.fingerprint==samples[count-1].fingerprint)){
             retry("Formato alterado ou imagem repetida.");return;
         }
-        samples[count++]=s;
+        retries.reset();samples[count++]=s;
         if(count<3){
-            info.setText("Leitura "+count+"/3 · "+(s.line?"Linha":"Velas")+" · próxima em 24 s");
+            info.setText((armed?"Demo · ":"")+"Leitura "+count+"/3 · "+(s.line?"Linha":"Velas")+" · próxima em 24 s");
             main.postDelayed(tick,Lab.SAMPLE_MS);return;
         }
         features=Lab.features(samples[0],samples[1],samples[2]);
         long now=System.currentTimeMillis();misses=0;
         if(features==null){
             model.invalid++;record(clock(now)+" · Inconclusiva · históricos incompatíveis");
-            stop("Sem referência estável. Nova rodada em 15 s.");schedule(15000);return;
+            stop("3/3 · Sem referência estável. Nova rodada em 15 s.");schedule(15000);return;
         }
         forecast=model.predict(features);alt=model.alternative(features);
         if(forecast==0){
             model.skipped++;record(clock(now)+" · Pulada · movimento indefinido");
-            stop("Sem projeção · nova rodada em 15 s.");schedule(15000);return;
+            stop("3/3 · Sem projeção · nova rodada em 15 s.");schedule(15000);return;
         }
-        if(!key.isEmpty()){demoSignal(now);return;}
+        if(armed){demoSignal(now);return;}
+        disarm();
         long duration=minutes*60000L;
         due=SystemClock.elapsedRealtime()+duration;
         pending=clock(now)+" → "+clock(now+duration)+" · "+(s.line?"linha":"velas")+
