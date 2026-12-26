@@ -3,7 +3,7 @@ package br.app.aion;
 import java.util.ArrayList;
 import java.util.Arrays;
 
-/** Processes only an explicitly selected plot area, with y increasing downwards. */
+/** Processes a detected or manually selected plot area, with y increasing downwards. */
 final class Reader {
     static class Sample {
         final boolean line;
@@ -99,6 +99,26 @@ final class Reader {
     static Sample analyze(int[] pixels,int w,int h,int mode){
         Sample s=mode==2?null:line(pixels,w,h);
         return s==null&&mode!=1?candles(pixels,w,h):s;
+    }
+    // In a tall window IQ can render its landscape layout clockwise.
+    static int[] straighten(int[] p,int w,int h){
+        if(w>=h)return p;
+        int[] out=new int[p.length];
+        for(int y=0;y<h;y++)for(int x=0;x<w;x++)out[(w-1-x)*h+y]=p[y*w+x];
+        return out;
+    }
+    static Sample find(int[] p,int width,int height,int mode,boolean manual){
+        int[] frame=straighten(p,width,height);
+        int w=Math.max(width,height),h=Math.min(width,height);
+        if(manual)return analyze(frame,w,h,mode);
+        if(w<180||h<90)return null;
+        // Search inside the chart, excluding the account, sidebar, time axis and order panel.
+        int x=w*14/100,y=h*19/100,cw=w*64/100,ch=h*70/100;
+        int[] plot=new int[cw*ch];
+        for(int i=0;i<ch;i++)System.arraycopy(frame,(y+i)*w+x,plot,i*cw,cw);
+        Sample s=analyze(plot,cw,ch,mode);
+        if(s!=null&&s.line&&s.n*4<cw*.40)return null;
+        return s;
     }
     static String describe(Sample a,Sample b,Sample c){
         double d=Math.signum(c.trend);

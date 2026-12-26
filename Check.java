@@ -11,6 +11,11 @@ public class Check {
    if(mode==2&&x%16<6)for(int i=0;i<25;i++)rgb[(h-y-i)*w+x]=x%32<6?0xff2bd475:0xffe83849;
    if(mode==3)rgb[50*w+x]=0xffffffff;
   }
+  int[] turned=new int[rgb.length];
+  for(int y=0;y<h;y++)for(int x=0;x<w;x++)turned[x*h+h-1-y]=rgb[y*w+x];
+  Reader.Sample normal=Reader.find(rgb,w,h,0,false),side=Reader.find(turned,h,w,0,false);
+  if(mode==0||mode==3)ok(normal==null&&side==null);
+  else ok(normal!=null&&side!=null&&normal.line==(mode==1)&&normal.fingerprint==side.fingerprint);
   return Reader.analyze(rgb,w,h,0);
  }
  public static void main(String[] a)throws Exception{

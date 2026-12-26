@@ -26,10 +26,22 @@ public final class MainActivity extends Activity {
     private Rect roi;
     private boolean running,foreground,ready,hot;
     private int count,generation,mode;
-    private boolean reviewing;
-    private final Runnable clearReview=()->{
-        if(reviewing)stop("Revisão encerrada. Faça nova leitura se necessário.");
-    };
+    private boolean paused;
+    private int misses;
+    private final Runnable launch=this::autoStart;
+    private void autoStart(){
+        if(paused||hot||!foreground||running||!hasWindowFocus()||crop.getVisibility()==View.VISIBLE)return;
+        ready=inRoom();
+        if(!ready){
+            info.setText("Entre na sala da IQ. A leitura começa sozinha.");
+            schedule(3000);return;
+        }
+        startRead();
+    }
+    private void schedule(long delay){
+        main.removeCallbacks(launch);
+        if(foreground&&!paused&&!hot)main.postDelayed(launch,delay);
+    }
     private final PowerManager.OnThermalStatusChangedListener temperature=this::checkHeat;
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private Button button(String text,View.OnClickListener listener){
@@ -60,18 +72,26 @@ public final class MainActivity extends Activity {
         });
         LinearLayout bar=new LinearLayout(this);
         area=button("Área",v->{
-            if(running||hot)return;
-            if(crop.getVisibility()==View.VISIBLE){hideCrop();info.setText("Seleção cancelada.");return;}
-            crop.setVisibility(View.VISIBLE);area.setText("Cancelar");
-            info.setText("Arraste sobre a curva ou velas. Exclua os botões da IQ.");
+            if(hot)return;
+            paused=false;
+            if(crop.getVisibility()==View.VISIBLE||roi!=null){
+                resetArea();schedule(400);return;
+            }
+            stop("Opcional · arraste sobre o gráfico ou toque em Auto área.");
+            crop.setVisibility(View.VISIBLE);area.setText("Auto área");
         });
         format=button("Auto",v->{
+            if(hot)return;
             mode=(mode+1)%3;
             format.setText(new String[]{"Auto","Linha","Velas"}[mode]);
-            info.setText("Modo alterado. Inicie nova leitura.");
+            paused=false;hideCrop();stop("Reconhecendo o gráfico…");schedule(400);
         });
-        read=button("Ler 3×",v->{if(reviewing)stop("Revisão encerrada.");else if(running)stop("Leitura interrompida.");else startRead();});
-        Button reload=button("Abrir IQ",v->{if(!hot){resetArea();web.loadUrl(ROOM);}});
+        read=button("Pausar",v->{
+            if(hot)return;
+            paused=!paused;hideCrop();
+            stop(paused?"Leitura pausada.":"Buscando o gráfico…");schedule(250);
+        });
+        Button reload=button("Abrir IQ",v->{if(!hot){paused=false;resetArea();web.loadUrl(ROOM);}});
         for(Button b:new Button[]{reload,area,format,read}){
             LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,dp(46),1);
             params.setMargins(1,1,1,1);bar.addView(b,params);
@@ -80,7 +100,7 @@ public final class MainActivity extends Activity {
         root.addView(bar);
         info=new TextView(this);info.setTextColor(Color.WHITE);info.setTextSize(14);
         info.setPadding(dp(12),dp(6),dp(12),dp(6));info.setLines(3);info.setVerticalScrollBarEnabled(true);info.setMovementMethod(android.text.method.ScrollingMovementMethod.getInstance());
-        info.setText("AION · Abra a IQ e entre na sala. A ordem depende do seu toque na IQ.");
+        info.setText("AION Auto · Aguardando o gráfico. Leitura local, sem ordens.");
         root.addView(info);
         FrameLayout stage=new FrameLayout(this);
         web=new WebView(this);
@@ -103,7 +123,7 @@ public final class MainActivity extends Activity {
             @Override public void onPageFinished(WebView v,String url){
                 if(hot)return;
                 ready=inRoom();
-                if(!running&&!reviewing)info.setText(ready?"AION · Selecione Área e marque apenas o gráfico.":"Conclua o acesso na página da IQ.");
+                if(!running&&!paused){info.setText(ready?"Procurando gráfico…":"Conclua o acesso na página da IQ.");schedule(1300);}
             }
             @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError error){
                 if(r.isForMainFrame()){ready=false; stop("Falha ao abrir a IQ. Verifique a conexão e toque em Abrir IQ.");}
@@ -111,36 +131,40 @@ public final class MainActivity extends Activity {
         });
         stage.addView(web);crop=new Crop(this);stage.addView(crop);hideCrop();
         root.addView(stage,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
+        web.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            if(!hot&&(r-l!=or-ol||b-t!=ob-ot)){resetArea();schedule(1400);}
+        });
         power=getSystemService(PowerManager.class);
         checkHeat(power.getCurrentThermalStatus());
         if(!hot)web.loadUrl(ROOM);
     }
     private void checkHeat(int level){
         if(level>=PowerManager.THERMAL_STATUS_MODERATE){
-            hot=true;stop("Aquecimento detectado. Feche o app e aguarde o aparelho esfriar.");
+            hot=true;paused=true;stop("Aquecimento detectado. Feche o app e aguarde o aparelho esfriar.");
             hideCrop();web.onPause();web.pauseTimers();web.setVisibility(View.INVISIBLE);
         }else if(hot){
             hot=false;
             if(foreground){web.setVisibility(View.VISIBLE);web.resumeTimers();web.onResume();}
-            info.setText("Leitura parada. Só retome quando o aparelho estiver frio.");
+            if(web.getUrl()==null&&foreground)web.loadUrl(ROOM);info.setText("Leitura pausada. Retome quando o aparelho estiver frio.");
         }
     }
     private void stop(String message){
         running=false;generation++;main.removeCallbacks(tick);
-        reviewing=false;main.removeCallbacks(clearReview);
+        main.removeCallbacks(launch);
         if(info!=null)info.setTextColor(Color.WHITE);
-        if(read!=null){read.setText("Ler 3×");area.setEnabled(true);format.setEnabled(true);}
+        if(read!=null){read.setText(paused?"Retomar":"Pausar");}
         if(info!=null)info.setText(message);
     }
-    private void hideCrop(){crop.setVisibility(View.GONE);crop.rect.setEmpty();area.setText("Área");}
-    private void resetArea(){roi=null;hideCrop();stop("Selecione novamente a área do gráfico.");}
+    private void hideCrop(){crop.setVisibility(View.GONE);crop.rect.setEmpty();area.setText(roi==null?"Área":"Auto área");}
+    private void resetArea(){roi=null;hideCrop();misses=0;stop(paused?"Leitura pausada.":"Localizando o gráfico…");}
     private void startRead(){
         checkHeat(power.getCurrentThermalStatus());
         if(hot||!foreground)return;
         if(!ready||!inRoom()){info.setText("Abra a sala da IQ antes de iniciar.");return;}
-        if(roi==null||crop.getVisibility()==View.VISIBLE){info.setText("Toque em Área e arraste sobre o gráfico.");return;}
+        if(paused||crop.getVisibility()==View.VISIBLE)return;
+        if(web.getWidth()<100||web.getHeight()<100){schedule(1500);return;}
         count=0;generation++;running=true;
-        area.setEnabled(false);format.setEnabled(false);read.setText("Parar");
+        read.setText("Pausar");
         info.setText("AION · Lendo o gráfico. Mantenha o mesmo ativo e tamanho.");
         main.postDelayed(tick,350);
     }
@@ -149,34 +173,40 @@ public final class MainActivity extends Activity {
         if(!running)return;
         checkHeat(power.getCurrentThermalStatus());
         if(!running)return;
-        if(!hasWindowFocus()||!foreground||!inRoom()||!web.isShown()||roi==null||roi.right>web.getWidth()||roi.bottom>web.getHeight()){
-            stop("A tela mudou. Selecione o gráfico novamente.");return;
+        if(!hasWindowFocus()||!foreground||!inRoom()||!web.isShown()||(roi!=null&&(roi.right>web.getWidth()||roi.bottom>web.getHeight()))){
+            resetArea();schedule(1800);return;
         }
         int token=generation,selectedMode=mode;
-        Rect r=new Rect(roi);int[] xy=new int[2];web.getLocationInWindow(xy);r.offset(xy[0],xy[1]);
-        float ratio=Math.min(1f,Math.min(900f/r.width(),540f/r.height()));
+        boolean manual=roi!=null;Rect r=manual?new Rect(roi):new Rect(0,0,web.getWidth(),web.getHeight());int[] xy=new int[2];web.getLocationInWindow(xy);r.offset(xy[0],xy[1]);
+        float ratio=Math.min(1f,Math.min(900f/Math.max(r.width(),r.height()),540f/Math.min(r.width(),r.height())));
         int w=Math.max(1,Math.round(r.width()*ratio)),h=Math.max(1,Math.round(r.height()*ratio));
         Bitmap image=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
         try{
             PixelCopy.request(getWindow(),r,image,status->{
                 if(!running||token!=generation){image.recycle();return;}
-                if(status!=PixelCopy.SUCCESS){image.recycle();stop("Imagem indisponível. Confira a área selecionada.");return;}
+                if(status!=PixelCopy.SUCCESS){image.recycle();retry("Imagem indisponível.");return;}
                 analyze.execute(()->{
                     int[] pixels=new int[w*h];
                     image.getPixels(pixels,0,w,0,0,w,h);image.recycle();
-                    Reader.Sample sample=Reader.analyze(pixels,w,h,selectedMode);
+                    Reader.Sample sample=Reader.find(pixels,w,h,selectedMode,manual);
                     main.post(()->{if(token==generation&&running)accept(sample);});
                 });
             },main);
-        }catch(IllegalArgumentException e){image.recycle();stop("A janela mudou. Marque a área do gráfico.");}
+        }catch(IllegalArgumentException e){image.recycle();resetArea();schedule(1600);}
+    }
+    private void retry(String reason){
+        misses=Math.min(4,misses+1);
+        int seconds=misses*3;
+        stop(reason+" Nova tentativa em "+seconds+" s.");
+        schedule(seconds*1000L);
     }
     private void accept(Reader.Sample s){
         checkHeat(power.getCurrentThermalStatus());
         if(!running)return;
-        if(!hasWindowFocus()||!inRoom()){stop("Sala fechada.");return;}
-        if(s==null){stop("Traçado insuficiente. Ajuste a Área ou o modo Linha/Velas.");return;}
+        if(!hasWindowFocus()||!inRoom()){stop("Aguardando a sala.");schedule(2500);return;}
+        if(s==null){retry("Procurando linha ou velas.");return;}
         if(count>0&&(s.line!=samples[0].line||s.fingerprint==samples[count-1].fingerprint)){
-            stop("Formato alterado ou imagem repetida. Rodada inconclusiva.");return;
+            retry("Formato alterado ou imagem repetida.");return;
         }
         samples[count++]=s;
         if(count<3){
@@ -185,29 +215,28 @@ public final class MainActivity extends Activity {
         }
         String result=Reader.describe(samples[0],samples[1],samples[2]);
         String clock=android.text.format.DateFormat.format("HH:mm:ss",System.currentTimeMillis()).toString();
-        if(result.equals("Movimento inconclusivo")){
-            stop(clock+" · 3/3 · "+result+"\nSem revisão. Nenhuma ordem enviada.");
-            return;
-        }
-        // Only open a local review. Never simulate a trade tap or post an order.
-        stop("Revisão · "+clock+" · 3/3 · "+result+"\nSem ordem. Confira ativo, valor e vencimento na IQ.");
-        reviewing=true;
-        area.setEnabled(false);format.setEnabled(false);
-        info.setTextColor(MINT);read.setText("Fechar");
-        main.postDelayed(clearReview,30000);
+        misses=0;
+        stop(clock+" · 3/3 · "+result+" · "+(s.line?"Linha":"Velas")+"\nSem ordem. Próxima rodada em 30 s.");
+        info.setTextColor(MINT);schedule(30000);
+    }
+    @Override public void onWindowFocusChanged(boolean focus){
+        super.onWindowFocusChanged(focus);
+        if(web==null||hot||paused)return;
+        if(!focus&&running)stop("Aguardando o retorno à sala.");
+        if(focus&&!running)schedule(1200);
     }
     @Override protected void onResume(){
         super.onResume();foreground=true;
         power.addThermalStatusListener(getMainExecutor(),temperature);
         checkHeat(power.getCurrentThermalStatus());
-        if(!hot){web.setVisibility(View.VISIBLE);web.onResume();web.resumeTimers();}
+        if(!hot){web.setVisibility(View.VISIBLE);web.onResume();web.resumeTimers();schedule(1200);}
     }
     @Override protected void onPause(){
         foreground=false;power.removeThermalStatusListener(temperature);
-        if(running||reviewing)stop("Pausado. Inicie uma nova rodada ao voltar.");
+        if(!hot){resetArea();stop("Pausado em segundo plano.");}
         web.onPause();web.pauseTimers();super.onPause();
     }
-    @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);resetArea();}
+    @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(!hot){resetArea();schedule(1500);}}
     @Override protected void onDestroy(){generation++;running=false;main.removeCallbacksAndMessages(null);analyze.shutdown();web.destroy();super.onDestroy();}
     private final class Crop extends View{
         final Rect rect=new Rect();int x,y;final Paint paint=new Paint();
@@ -220,7 +249,7 @@ public final class MainActivity extends Activity {
             rect.set(Math.min(px,x),Math.min(py,y),Math.max(px,x),Math.max(py,y));invalidate();
             if(event.getActionMasked()==MotionEvent.ACTION_UP){
                 if(rect.width()<140||rect.height()<70){info.setText("Marque um trecho maior do gráfico.");return true;}
-                roi=new Rect(rect);hideCrop();info.setText("Área definida. Toque em Ler 3×. A confirmação é sua na IQ.");
+                roi=new Rect(rect);hideCrop();info.setText("Área definida. Iniciando…");schedule(400);
             }
             return true;
         }
