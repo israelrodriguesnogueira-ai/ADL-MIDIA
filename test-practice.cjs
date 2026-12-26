@@ -64,6 +64,36 @@ const fn=fs.readFileSync('app/src/main/assets/practice.js','utf8').trim();
    }
    console.log('English OK '+names.join('/'));
  }
+ await page.evaluate(()=>document.querySelector('#time').remove());
+ for(const [up,down,hint,yes,no] of [
+   ['Arriba','Abajo','Abrir confirmación #','Confirmar','Cancelar'],
+   ['Hausse','Baisse','Ouvrir la confirmation #','Confirmer','Annuler'],
+   ['Rialzo','Ribasso','Apri conferma #','Conferma','Annulla'],
+   ['Höher','Niedriger','Bestätigung öffnen #','Bestätigen','Abbrechen'],
+   ['Выше','Ниже','Открыть подтверждение #','Подтвердить','Отмена'],
+   ['Yukarı','Aşağı','# onayını aç','Onayla','İptal'],
+   ['Naik','Turun','Buka konfirmasi #','Konfirmasi','Batal'],
+   ['أعلى','أسفل','فتح تأكيد #','تأكيد','إلغاء'],
+   ['上涨','下跌','预览#订单','确认','取消'],
+   ['上昇','下降','#注文のプレビュー','確認','キャンセル']
+ ]){
+   await page.evaluate(([u,d,h,y,n])=>{
+     const buttons=document.querySelectorAll('section button');
+     [u,d].forEach((t,i)=>{
+       const b=buttons[i]; b.textContent=t;b.setAttribute('aria-label',h.replace('#',t));
+       b.style.position='absolute';b.style.top=(i?120:260)+'px';b.style.left='620px';
+       b.onclick=()=>{const modal=document.createElement('dialog');modal.innerHTML='<span>'+t+'</span><button>'+y+'</button><button>'+n+'</button>';
+        document.body.appendChild(modal);modal.showModal()};
+     });
+   },[up,down,hint,yes,no]);
+   for(const direction of [1,-1]){
+     const r=await run('review','',direction);
+     assert(r.ok,up+' '+r.reason);
+     assert((await run('inspect','',direction)).ok,down);
+     await page.evaluate(()=>document.querySelector('dialog').remove());
+   }
+ }
+ console.log('12 idiomas OK, controles deslocados sem relogio');
  console.log('Revisao: janela nas duas direcoes, sem confirmar, sem envio direto OK');
  await page.reload();
  console.log(await page.locator('#acc').innerText());const check=await run('check');console.log(check.summary||check.reason);assert(check.ok);

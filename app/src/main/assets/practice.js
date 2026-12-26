@@ -20,24 +20,46 @@
  const controls='button,[role=button],[role=switch],[role=combobox],[aria-haspopup]';
  const enabled=e=>!e.matches(':disabled,[aria-disabled=true]')&&getComputedStyle(e).pointerEvents!=='none';
  const buttons=all(controls).filter(visible);
+ // Exact phrases, not positions. A direction is never proof of a preview.
+ const locales=[
+ ['Acima|Para cima|Alta','Abaixo|Para baixo|Baixa','Abrir confirmação #|Pré-visualizar ordem #|Prévia da ordem #','Confirmar|Confirmar ordem','Cancelar'],
+ ['Higher|Up|Call','Lower|Down|Put','Open # confirmation|Preview # order','Confirm|Confirm order','Cancel'],
+ ['Arriba|Más alto|Sube|Al alza','Abajo|Más bajo|Baja|A la baja','Abrir confirmación #|Vista previa de orden #','Confirmar','Cancelar'],
+ ['Plus haut|Hausse','Plus bas|Baisse','Ouvrir la confirmation #|Aperçu de l’ordre #','Confirmer','Annuler'],
+ ['Su|Rialzo|Più alto','Giù|Ribasso|Più basso','Apri conferma #|Anteprima ordine #','Conferma','Annulla'],
+ ['Höher|Aufwärts','Niedriger|Abwärts','Bestätigung öffnen #|Vorschau #','Bestätigen','Abbrechen'],
+ ['Выше|Вверх','Ниже|Вниз','Открыть подтверждение #','Подтвердить','Отмена'],
+ ['Yukarı|Daha yüksek','Aşağı|Daha düşük','# onayını aç','Onayla','İptal'],
+ ['Naik|Lebih tinggi','Turun|Lebih rendah','Buka konfirmasi #','Konfirmasi','Batal'],
+ ['أعلى|صعود','أسفل|هبوط','فتح تأكيد #','تأكيد','إلغاء'],
+ ['上涨|看涨','下跌|看跌','预览#订单','确认','取消'],
+ ['上昇|上','下降|下','#注文のプレビュー','確認','キャンセル']
+ ].map(row=>row.map(field=>field.split('|').map(norm)));
+ const bySide=i=>locales.flatMap(row=>row[i]);
+ const rise=bySide(0),fall=bySide(1);
+ const clean=t=>norm(t).replace(/[↑↓▲▼↗↘⬆⬇🔺🔻\uFE0F]/gu,' ').trim();
+ const dirOf=b=>{
+   const a=[b.innerText,b.getAttribute('aria-label'),b.title].map(clean).filter(Boolean);
+   if(!a.length)return 0;
+   return a.every(x=>rise.includes(x))?1:a.every(x=>fall.includes(x))?-1:0;
+ };
  const text=norm(document.body.innerText);
  // Review is independent of the practice executor. Never select a submit or confirmation action.
  if(command==='review'||command==='inspect'){
    const blocked=reason=>({ok:false,reason,summary:''});
    if(direction!==1&&direction!==-1)return blocked('Direção ausente');
    const dialogs=all('dialog[open],[role=dialog],[role=alertdialog]').filter(visible);
-   const aliases=direction===1?['ACIMA','HIGHER','UP','CALL']:['ABAIXO','LOWER','DOWN','PUT'];
-   const side=aliases[0];
+   const index=direction===1?0:1;
+   const aliases=bySide(index),opposite=bySide(1-index);
    if(command==='inspect'){
      const modal=unique(dialogs);
      if(!modal)return blocked('Janela da IQ não verificada');
      const copy=modal.cloneNode(true);
      for(const btn of all(controls,copy))btn.remove();
-     const words=norm(copy.textContent).split(/[^A-Z]+/);
+     const phrase=' '+norm(copy.textContent).replace(/[^\p{L}\p{M}]+/gu,' ')+' ';
+     const includes=t=>phrase.includes(' '+t+' ');
      const choices=buttons.filter(b=>modal.contains(b)&&enabled(b)).map(label);
-     const present=words.some(t=>aliases.includes(t))&&!words.some(t=>['ACIMA','ABAIXO','HIGHER','LOWER','UP','DOWN','CALL','PUT'].includes(t)&&!aliases.includes(t));
-     return {ok:present&&choices.some(x=>/^(CONFIRMAR|CONFIRM|CONFIRMAR ORDEM|CONFIRM ORDER)$/.test(x))
-       &&choices.some(x=>/^(CANCELAR|CANCEL)$/.test(x))};
+     return {ok:aliases.some(includes)&&!opposite.some(includes)&&choices.some(x=>bySide(3).includes(x))&&choices.some(x=>bySide(4).includes(x))};
    }
    if(dialogs.length||all('[role=menu],[aria-expanded=true],input[type=password]').some(visible))
      return blocked('Outra janela aberta');
@@ -48,21 +70,22 @@
      const value=input?norm(input.value):'';
      return pattern.test(value)?value:'';
    };
-   const stake=readField(/^(INVEST|INVESTIMENTO|AMOUNT|VALOR)$/, /^(?:(?:R?\$|USD|BRL|€)\s*)?\d{1,6}(?:[.,]\d\d?)?$/);
-   const end=readField(/^(EXPIRACAO|VENCIMENTO|EXPIRATION|EXPIRY|EXPIRATION TIME)$/, /^(?:[01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/);
+   const stake=readField(/^(INVEST|INVESTIMENTO|AMOUNT|VALOR|IMPORTE|INVERSION|MONTANT|IMPORTO|BETRAG|СУММА|TUTAR|JUMLAH|المبلغ|金额|金額)$/, /^(?:(?:R?\$|USD|BRL|€)\s*)?\d{1,6}(?:[.,]\d\d?)?$/);
+   const end=readField(/^(EXPIRACAO|VENCIMENTO|EXPIRATION|EXPIRY|EXPIRATION TIME|EXPIRACION|SCADENZA|ABLAUF|ЭКСПИРАЦИЯ)$/, /^(?:[01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/);
    const summary=[pair||'Ativo na IQ',stake||'Valor na IQ',end||'Prazo na IQ'].join(' · ');
    const local=reason=>({ok:false,reason,summary});
-   if(!pair||!stake||!/[1-9]/.test(stake)||!end)return local('Confira os campos na IQ');
-   if(/(ONE CLICK|1 CLICK|UM CLIQUE|1 CLIQUE)/.test([text,...buttons.map(b=>norm(b.getAttribute('aria-label')))].join(' ').replace(/[-‑–]/g,' ')))return local('Modo de envio ambíguo');
+   if(!pair||!stake||!/[1-9]/.test(stake))return local('Confira os campos na IQ');
+   if(/(ONE CLICK|1 CLICK|UM CLIQUE|1 CLIQUE|UN CLIC|1 CLIC|UN CLICK|EIN KLICK|ОДИН КЛИК|TEK TIK|SATU KLIK|نقرة واحدة|一键交易|ワンクリック)/.test([text,...buttons.map(b=>norm(b.getAttribute('aria-label')))].join(' ').replace(/[-‑–]/g,' ')))return local('Modo de envio ambíguo');
    const matches=buttons.filter(b=>{
      if(!b.matches('button[type="button"][aria-haspopup="dialog"]')||b.form||!enabled(b)||
        b.closest('form,a,[role=link]')||b.hasAttribute('formaction')||b.hasAttribute('commandfor'))return false;
-     const name=norm(b.innerText);
-     const preview=['PRE-VISUALIZAR ORDEM '+side,'PREVIA DA ORDEM '+side,'ABRIR CONFIRMACAO '+side,
-       ...aliases.slice(1).flatMap(en=>['PREVIEW '+en+' ORDER','OPEN '+en+' CONFIRMATION'])];
+     const name=clean(b.innerText);
      const descriptions=[b.getAttribute('aria-label'),b.title].map(norm).filter(Boolean);
-     if(descriptions.some(t=>!preview.includes(t)&&!aliases.includes(t)))return false;
-     return preview.includes(name)||(aliases.includes(name)&&descriptions.some(t=>preview.includes(t)));
+     return locales.some(row=>row[index].some(alias=>{
+        const preview=row[2].map(t=>t.replace('#',alias));
+        if(descriptions.some(t=>!preview.includes(t)&&t!==alias))return false;
+        return preview.includes(name)||((name===alias||!name)&&descriptions.some(t=>preview.includes(t)));
+     }));
    });
    const b=unique(matches);
    if(!b||Date.now()>deadline||!document.hasFocus())return local('Abertura de confirmação não verificada');
@@ -95,7 +118,7 @@
    if(!history)return fail('Abra Histórico de trading na IQ');
    history.click();return {ok:true};
  }
- const up=find(/^(ACIMA|HIGHER|UP|CALL)$/),down=find(/^(ABAIXO|LOWER|DOWN|PUT)$/);
+ const up=unique(actions.filter(b=>dirOf(b)===1)),down=unique(actions.filter(b=>dirOf(b)===-1));
  if(!up||!down)return fail('Botões Acima e Abaixo ausentes ou ambíguos');
  let panel=up.parentElement;
  while(panel&&!panel.contains(down))panel=panel.parentElement;
@@ -106,7 +129,7 @@
  });
  let invest;
  for(;panel&&panel!==document.body;panel=panel.parentElement){
-   invest=unique(values(panel,/^(INVEST|INVESTIMENTO|AMOUNT|VALOR)$/));
+   invest=unique(values(panel,/^(INVEST|INVESTIMENTO|AMOUNT|VALOR|IMPORTE|INVERSION|MONTANT|IMPORTO|BETRAG|СУММА|TUTAR|JUMLAH|المبلغ|金额|金額)$/));
    if(invest)break;
  }
  if(!invest)return fail('Valor da entrada não identificável');
@@ -115,7 +138,7 @@
  const active=unique(all('[role=tab][aria-selected=true],[aria-current=true],[role=tab][aria-current=page]').filter(visible)
    .map(e=>norm((e.innerText||'').split('\n')[0])).filter(x=>/^[A-Z]{3}\s*\/\s*[A-Z]{3}(?:\s*\(OTC\))?$/.test(x)));
  if(!active)return fail('Par de moedas ativo não identificável');
- if(!/\b(BINARIA|BINARY)\b/.test(text))return fail('Modalidade binária não identificada');
+ if(!/\b(BINARIA|BINARY|BINAIRE|BINAR|BINARIO|BINER)\b/.test(text))return fail('Modalidade binária não identificada');
  const key=[active,value].join('|');
  if(command==='check')return {ok:true,key,summary:active+' · '+value+' · prazo da IQ'};
  if(command!=='send'||(direction!==1&&direction!==-1)||expected!==key)return fail('Conta ou parâmetros mudaram');

@@ -161,6 +161,15 @@ public final class MainActivity extends Activity {
         });
     }
     private int misses;
+    private long checkpoint;
+    private LiveTrack live=new LiveTrack();
+    private boolean interim(long now){
+        return count>0&&count<3&&pending.isEmpty()&&now<checkpoint;
+    }
+    private void nextFrame(){
+        long delay=power.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_LIGHT?4000L:2000L;
+        main.postDelayed(tick,Math.max(1,Math.min(delay,checkpoint-SystemClock.elapsedRealtime())));
+    }
     private android.content.SharedPreferences db;
     private Lab.Model model;
     private double[] features;
@@ -383,7 +392,7 @@ public final class MainActivity extends Activity {
         if(!ready||!inRoom()){info.setText("Abra a sala da IQ antes de iniciar.");return;}
         if(paused||crop.getVisibility()==View.VISIBLE)return;
         if(web.getWidth()<100||web.getHeight()<100){schedule(1500);return;}
-        count=0;noClick="Modo de leitura";retries.reset();generation++;running=true;
+        live=new LiveTrack();count=0;noClick="Modo de leitura";retries.reset();generation++;running=true;
         read.setText("Pausar");
         info.setText(!key.isEmpty()?"Demo · "+ticket+" · leitura em andamento":"Revisão automática · mantenha o gráfico aberto. Confira a direção após 3/3.");
         main.postDelayed(tick,350);
@@ -406,7 +415,7 @@ public final class MainActivity extends Activity {
         try{
             PixelCopy.request(getWindow(),r,image,status->{
                 if(!running||token!=generation){image.recycle();return;}
-                if(status!=PixelCopy.SUCCESS){image.recycle();retry("Imagem indisponível.");return;}
+                if(status!=PixelCopy.SUCCESS){image.recycle();if(interim(captured))nextFrame();else retry("Imagem indisponível.");return;}
                 analyze.execute(()->{
                     int[] pixels=new int[w*h];
                     image.getPixels(pixels,0,w,0,0,w,h);image.recycle();
@@ -443,14 +452,19 @@ public final class MainActivity extends Activity {
             record(row+"\n"+clock(System.currentTimeMillis())+" · "+detail+" · "+outcome);
             stop("Virtual · "+outcome+" · "+detail+"\n"+model.summary());schedule(15000);return;
         }
+        if(interim(captured)){
+            if(s!=null&&s.line==samples[0].line)live.add(s);
+            if(key.isEmpty()||armed)info.setText((armed?"Demo · ":"")+"Ao vivo · "+count+"/3 · "+(samples[0].line?"Linha":"Velas")+"\n"+live.summary()+"\nPróxima leitura em "+((checkpoint-captured+999)/1000)+" s");
+            nextFrame();return;
+        }
         if(s==null){retry("Procurando linha ou velas.");return;}
         if(count>0&&(s.line!=samples[0].line||s.sameTrace(samples[count-1]))){
             retry("Formato alterado ou imagem repetida.");return;
         }
-        retries.reset();samples[count++]=s;
+        live.add(s);retries.reset();samples[count++]=s;
         if(count<3){
             info.setText((armed?"Demo · ":"")+"Leitura "+count+"/3 · "+(s.line?"Linha":"Velas")+" · próxima em 24 s");
-            main.postDelayed(tick,Lab.SAMPLE_MS);return;
+            checkpoint=captured+Lab.SAMPLE_MS;nextFrame();return;
         }
         features=Lab.features(samples[0],samples[1],samples[2]);
         long now=System.currentTimeMillis();misses=0;
@@ -458,12 +472,12 @@ public final class MainActivity extends Activity {
             incomplete++;record(clock(now)+" · Sem análise · históricos incompatíveis");
             stop("3/3 · Sem referência estável. Nova rodada em 15 s.");schedule(15000);return;
         }
-        forecast=model.predict(features);alt=model.alternative(features);
+        live.refine(features);forecast=model.predict(features);alt=model.alternative(features);
         if(forecast==0){
             model.skipped++;record(clock(now)+" · Pulada · movimento indefinido");
             stop("3/3 · Sem projeção · nova rodada em 15 s.");schedule(15000);return;
         }
-        last=new Projection(clock(now)+" · 3/3 · "+Lab.direction(forecast)+" · v"+model.version,
+        last=new Projection(clock(now)+" · 3/3 · "+Lab.direction(forecast)+" · v"+model.version+" · "+live.summary(),
             armed?"Ainda não enviada · "+ticket:"Sem clique · "+noClick,
             armed?"Verificar no histórico da IQ":"Visual em "+minutes+" min");
         record(last.report());

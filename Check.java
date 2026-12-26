@@ -10,6 +10,13 @@ public class Check {
   return new Reader.Sample(true,y,y.length);
  }
  static void lab(){
+  LiveTrack track=new LiveTrack();
+  track.add(trace(0,0));track.add(trace(0,0));track.add(null);ok(track.samples==1);
+  for(int i=1;i<=12;i++)track.add(trace(i,i%2==0?10:-10));
+  ok(track.matched>=4&&track.turns>0);
+  double[] observed={.1,.9,.9,.1};track.refine(observed);
+  ok(observed[2]<.9&&observed[1]<.9);
+  System.out.println("Live OK "+track.summary());
   Lab.Model m=new Lab.Model();
   Reader.Sample source=trace(0,0);int[] edit=source.trace.clone();edit[4]+=12;
   ok(!source.sameTrace(new Reader.Sample(true,edit,edit.length)));

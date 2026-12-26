@@ -115,7 +115,10 @@ final class Reader {
         int w=Math.max(width,height),h=Math.min(width,height);
         if(manual)return analyze(frame,w,h,mode);
         if(w<180||h<90)return null;
-        // Search inside the chart, excluding the account, sidebar, time axis and order panel.
+        // Find a continuous plot across the whole room before trying the compact layout.
+        Sample wide=analyze(frame,w,h,mode);
+        if(wide!=null&&wide.line&&wide.n*4>=w*.30)return wide;
+        if(wide!=null&&!wide.line&&wide.n>=12&&wide.noise<h*.18)return wide;
         int x=w*14/100,y=h*19/100,cw=w*64/100,ch=h*70/100;
         int[] plot=new int[cw*ch];
         for(int i=0;i<ch;i++)System.arraycopy(frame,(y+i)*w+x,plot,i*cw,cw);
@@ -263,4 +266,31 @@ final class Projection {
     String report(){
         return signal.isEmpty()?"":signal+"\nExecução · "+delivery+"\nConferência · "+review;
     }
+}
+
+// Bounded rolling summary. Never stores screenshots.
+final class LiveTrack {
+    Reader.Sample previous;
+    int samples,matched,turns,sign;
+    double net,path;
+    void add(Reader.Sample s){
+        if(s==null||previous!=null&&s.sameTrace(previous))return;
+        samples++;
+        Lab.Match m=Lab.align(previous,s);
+        if(m!=null&&Math.abs(m.delta)>Math.max(1,m.error*1.5)){
+            double change=Lab.unit(m.delta/(3*Math.max(1,s.noise)));
+            int next=change>0?1:-1;
+            if(sign!=0&&next!=sign)turns++;
+            sign=next;matched++;net+=change;path+=Math.abs(change);
+        }
+        previous=s;
+    }
+    void refine(double[] f){
+        if(f==null||matched<4||path<=0)return;
+        // Soften recent impulse after reversals, keeping original weights intact.
+        double efficiency=net/path;
+        f[1]=.8*f[1]+.2*efficiency;
+        f[2]*=.75+.25*Math.abs(efficiency);
+    }
+    String summary(){return samples+" traçados · "+matched+" movimentos · "+turns+" inversões";}
 }
