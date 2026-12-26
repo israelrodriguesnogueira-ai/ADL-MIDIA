@@ -41,6 +41,29 @@ const fn=fs.readFileSync('app/src/main/assets/practice.js','utf8').trim();
    assert.equal(await page.title(),'');
    await page.evaluate(()=>document.querySelector('dialog').remove());
  }
+ for(const names of [['Higher','Lower'],['Up','Down'],['Call','Put']]){
+   await page.evaluate(names=>{
+     const b=document.querySelectorAll('section button');
+     document.querySelector('#time').setAttribute('aria-label','Expiration time');
+     document.querySelector('#value').setAttribute('aria-label','Amount');
+     names.forEach((name,i)=>{
+       b[i].textContent=name;b[i].setAttribute('aria-label','Open '+name+' confirmation');
+       b[i].onclick=()=>{
+         const d=document.createElement('dialog');
+         d.innerHTML='<span>'+name+'</span><button onclick="document.title+=1">Confirm</button><button onclick="document.title+=2">Cancel</button>';
+         document.body.appendChild(d);d.showModal();
+       };
+     });
+   },names);
+   for(const side of [1,-1]){
+     assert((await run('review','',side)).ok);
+     assert((await run('inspect','',side)).ok);
+     assert(!(await run('inspect','',-side)).ok);
+     assert.equal(await page.title(),'');
+     await page.evaluate(()=>document.querySelector('dialog').remove());
+   }
+   console.log('English OK '+names.join('/'));
+ }
  console.log('Revisao: janela nas duas direcoes, sem confirmar, sem envio direto OK');
  await page.reload();
  console.log(await page.locator('#acc').innerText());const check=await run('check');console.log(check.summary||check.reason);assert(check.ok);

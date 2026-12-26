@@ -26,13 +26,16 @@
    const blocked=reason=>({ok:false,reason,summary:''});
    if(direction!==1&&direction!==-1)return blocked('Direção ausente');
    const dialogs=all('dialog[open],[role=dialog],[role=alertdialog]').filter(visible);
-   const side=direction===1?'ACIMA':'ABAIXO',english=direction===1?'HIGHER':'LOWER';
+   const aliases=direction===1?['ACIMA','HIGHER','UP','CALL']:['ABAIXO','LOWER','DOWN','PUT'];
+   const side=aliases[0];
    if(command==='inspect'){
      const modal=unique(dialogs);
      if(!modal)return blocked('Janela da IQ não verificada');
-     const caption=label(modal);
+     const copy=modal.cloneNode(true);
+     for(const btn of all(controls,copy))btn.remove();
+     const words=norm(copy.textContent).split(/[^A-Z]+/);
      const choices=buttons.filter(b=>modal.contains(b)&&enabled(b)).map(label);
-     const present=caption.includes(side)||caption.includes(english);
+     const present=words.some(t=>aliases.includes(t))&&!words.some(t=>['ACIMA','ABAIXO','HIGHER','LOWER','UP','DOWN','CALL','PUT'].includes(t)&&!aliases.includes(t));
      return {ok:present&&choices.some(x=>/^(CONFIRMAR|CONFIRM|CONFIRMAR ORDEM|CONFIRM ORDER)$/.test(x))
        &&choices.some(x=>/^(CANCELAR|CANCEL)$/.test(x))};
    }
@@ -50,16 +53,16 @@
    const summary=[pair||'Ativo na IQ',stake||'Valor na IQ',end||'Prazo na IQ'].join(' · ');
    const local=reason=>({ok:false,reason,summary});
    if(!pair||!stake||!/[1-9]/.test(stake)||!end)return local('Confira os campos na IQ');
-   if(/\b(ONE CLICK|1 CLICK|UM CLIQUE|1 CLIQUE)\b/.test(text.replace(/-/g,' ')))return local('Modo de envio ambíguo');
+   if(/(ONE CLICK|1 CLICK|UM CLIQUE|1 CLIQUE)/.test([text,...buttons.map(b=>norm(b.getAttribute('aria-label')))].join(' ').replace(/[-‑–]/g,' ')))return local('Modo de envio ambíguo');
    const matches=buttons.filter(b=>{
      if(!b.matches('button[type="button"][aria-haspopup="dialog"]')||b.form||!enabled(b)||
        b.closest('form,a,[role=link]')||b.hasAttribute('formaction')||b.hasAttribute('commandfor'))return false;
      const name=norm(b.innerText);
      const preview=['PRE-VISUALIZAR ORDEM '+side,'PREVIA DA ORDEM '+side,'ABRIR CONFIRMACAO '+side,
-       'PREVIEW '+english+' ORDER','OPEN '+english+' CONFIRMATION'];
+       ...aliases.slice(1).flatMap(en=>['PREVIEW '+en+' ORDER','OPEN '+en+' CONFIRMATION'])];
      const descriptions=[b.getAttribute('aria-label'),b.title].map(norm).filter(Boolean);
-     if(descriptions.some(t=>!preview.includes(t)&&t!==side&&t!==english))return false;
-     return preview.includes(name)||([side,english].includes(name)&&descriptions.some(t=>preview.includes(t)));
+     if(descriptions.some(t=>!preview.includes(t)&&!aliases.includes(t)))return false;
+     return preview.includes(name)||(aliases.includes(name)&&descriptions.some(t=>preview.includes(t)));
    });
    const b=unique(matches);
    if(!b||Date.now()>deadline||!document.hasFocus())return local('Abertura de confirmação não verificada');
@@ -92,7 +95,7 @@
    if(!history)return fail('Abra Histórico de trading na IQ');
    history.click();return {ok:true};
  }
- const up=find(/^(ACIMA|HIGHER)$/),down=find(/^(ABAIXO|LOWER)$/);
+ const up=find(/^(ACIMA|HIGHER|UP|CALL)$/),down=find(/^(ABAIXO|LOWER|DOWN|PUT)$/);
  if(!up||!down)return fail('Botões Acima e Abaixo ausentes ou ambíguos');
  let panel=up.parentElement;
  while(panel&&!panel.contains(down))panel=panel.parentElement;

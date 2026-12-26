@@ -62,7 +62,7 @@ public final class MainActivity extends Activity {
     // The review branch has no order submission or dialog confirmation call.
     private void reviewIQ(long now){
         final int token=generation;
-        final String title="3/3 · "+(forecast>0?"ACIMA":"ABAIXO")+" · "+clock(now);
+        final String title="3/3 · "+(forecast>0?"ACIMA / HIGHER":"ABAIXO / LOWER")+" · "+clock(now);
         final String fallback="Prévia local · Confira ativo, valor e prazo na IQ. Nenhum clique automático.";
         last.delivery=fallback;save();
         info.setText(title+"\n"+fallback);
