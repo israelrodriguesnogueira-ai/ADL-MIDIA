@@ -476,7 +476,11 @@ public final class MainActivity extends Activity {
         stage.addView(journalPanel,new FrameLayout.LayoutParams(-1,-1));
         root.addView(stage,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
         web.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
-            if((r-l!=or-ol||b-t!=ob-ot)){resetArea();schedule(1400);}
+            if(r-l==or-ol&&b-t==ob-ot)return;
+            previousPair=null;
+            pairCaptured=0;
+            if(roi!=null&&(roi.right>r-l||roi.bottom>b-t))hideCropAndClearArea();
+            if(!running)schedule(1400);
         });
         power=getSystemService(PowerManager.class);
         checkHeat(power.getCurrentThermalStatus());
@@ -510,7 +514,8 @@ public final class MainActivity extends Activity {
         if(info!=null)info.setText(message);
     }
     private void hideCrop(){crop.setVisibility(View.GONE);crop.rect.setEmpty();area.setText(roi==null?"Área":"Auto área");}
-    private void resetArea(){roi=null;hideCrop();misses=0;suspendReading(paused?"Leitura pausada.":"Localizando o gráfico…");}
+    private void hideCropAndClearArea(){roi=null;hideCrop();}
+    private void resetArea(){hideCropAndClearArea();misses=0;suspendReading(paused?"Leitura pausada.":"Localizando o gráfico…");}
     private long roundStart;
     private String elapsedLabel(){
         return String.format(java.util.Locale.ROOT,"%.1f s",(SystemClock.elapsedRealtime()-roundStart)/1000.0);
@@ -716,6 +721,8 @@ public final class MainActivity extends Activity {
         long captured=SystemClock.elapsedRealtime();
 
         int token=generation,selectedMode=mode,touches=iqTouches;
+        int viewportWidth=web.getWidth(),viewportHeight=web.getHeight();
+        if(viewportWidth<100||viewportHeight<100){main.postDelayed(tick,350);return;}
         boolean manual=roi!=null;
         // Request the selected pixels directly, before scaling. No second capture.
         Rect r=manual?new Rect(roi):new Rect(0,0,web.getWidth(),web.getHeight());
@@ -736,6 +743,9 @@ public final class MainActivity extends Activity {
                     Reader.Sample sample=Reader.find(pixels,w,h,selectedMode,manual);
                     main.post(()->{
                         if(token!=generation||!running||showing)return;
+                        if(viewportWidth!=web.getWidth()||viewportHeight!=web.getHeight()||(manual&&roi==null)){
+                            main.postDelayed(tick,350);return;
+                        }
                         if(!manual&&r.width()==web.getWidth()&&r.height()==web.getHeight()
                             &&closedFrame(closed,w,h,touches,captured))return;
                         captureInfo=(manual?"Área ":"Tela ")+w+"×"+h+" · "+
