@@ -25,7 +25,7 @@ public final class MainActivity extends Activity {
     private Crop crop;
     private PowerManager power;
     private Rect roi;
-    private boolean running,foreground,ready,hot;
+    private boolean running,foreground,ready;
     private int count,generation,mode;
     private boolean warmCapture;
     private String captureInfo="Aguardando imagem";
@@ -49,7 +49,7 @@ public final class MainActivity extends Activity {
         if(demo!=null)demo.setText("Prévia");
     }
     private void callIQ(String op,int side,java.util.function.Consumer<org.json.JSONObject> cb){
-        if(!foreground||hot||!inRoom()||!hasWindowFocus()||practice==null){
+        if(!foreground||!inRoom()||!hasWindowFocus()||practice==null){
             if("scene".equals(op)){scene="Página indisponível";return;}
             disarm();info.setText("Sala indisponível. Sem confirmação da IQ.");return;
         }
@@ -71,10 +71,10 @@ public final class MainActivity extends Activity {
         final String fallback="Prévia local · Confira ativo, valor e prazo na IQ. Nenhum clique automático.";
         last.delivery=fallback;save();
         info.setText(title+"\n"+fallback);
-        if(paused||!foreground||hot||!hasWindowFocus()||practice==null||!inRoom())return;
+        if(paused||!foreground||!hasWindowFocus()||practice==null||!inRoom())return;
         String script=practice+"('review','',"+forecast+","+(System.currentTimeMillis()+1500L)+")";
         web.evaluateJavascript(script,raw->{
-            if(token!=generation||paused||!foreground||hot||pending.isEmpty())return;
+            if(token!=generation||paused||!foreground||pending.isEmpty())return;
             try{
                 org.json.JSONObject answer=new org.json.JSONObject(raw);
                 String fields=answer.optString("summary","");
@@ -92,9 +92,9 @@ public final class MainActivity extends Activity {
                 record(last.report());
                 info.setText(title+"\n"+fields+"\nConfira a janela da IQ antes de agir.");
                 main.postDelayed(()->{
-                    if(token!=generation||!foreground||hot||!paused||!hasWindowFocus()||!inRoom())return;
+                    if(token!=generation||!foreground||!paused||!hasWindowFocus()||!inRoom())return;
                     web.evaluateJavascript(practice+"('inspect','',"+forecast+",0)",reply->{
-                        if(token!=generation||!foreground||hot||!paused)return;
+                        if(token!=generation||!foreground||!paused)return;
                         boolean shown=false;
                         try{shown=new org.json.JSONObject(reply).optBoolean("ok");}
                         catch(org.json.JSONException|NullPointerException ignored){}
@@ -110,7 +110,7 @@ public final class MainActivity extends Activity {
         });
     }
     private void armDemo(){
-        if(hot||checking)return;
+        if(checking)return;
         if(showing)toggleJournal();
         if(armed){noClick="Ativação cancelada";disarm();info.setText("Clique desativado. Leitura mantida.");return;}
         if(!pending.isEmpty()){info.setText("Conferência virtual pendente. Segure Prévia para Demo na próxima leitura.");return;}
@@ -135,7 +135,7 @@ public final class MainActivity extends Activity {
         });
     }
     private void demoSignal(long now){
-        if(SystemClock.elapsedRealtime()>armUntil||!foreground||hot||!hasWindowFocus()){
+        if(SystemClock.elapsedRealtime()>armUntil||!foreground||!hasWindowFocus()){
             receipt("Sem clique · ativação expirada");disarm();stop("3/3 · "+Lab.direction(forecast)+" · Demo expirada. Sem clique.");schedule(15000);return;
         }
         final String row="Demo · "+clock(now)+" · "+ticket+" · "+Lab.direction(forecast);
@@ -158,7 +158,7 @@ public final class MainActivity extends Activity {
             if(sent){
                 int guard=generation;
                 main.postDelayed(()->{
-                    if(guard!=generation||!foreground||hot||!paused||!hasWindowFocus())return;
+                    if(guard!=generation||!foreground||!paused||!hasWindowFocus())return;
                     openHistory(true);
                 },3500);
             }
@@ -192,7 +192,7 @@ public final class MainActivity extends Activity {
     }
     private void verifyPanel(int guard,int attempt){
         main.postDelayed(()->{
-            if(generation!=guard||!foreground||hot||!paused||!hasWindowFocus()||!inRoom())return;
+            if(generation!=guard||!foreground||!paused||!hasWindowFocus()||!inRoom())return;
             callIQ("historyState",0,h->{
                 if(h.optBoolean("ok"))auditHistory(h.optString("summary"));
                 else if(attempt<3)verifyPanel(guard,attempt+1);
@@ -201,7 +201,7 @@ public final class MainActivity extends Activity {
         },attempt==1?500:1100);
     }
     private void openHistory(boolean automatic){
-        if(!paused||hot||!foreground||!inRoom()||!hasWindowFocus())return;
+        if(!paused||!foreground||!inRoom()||!hasWindowFocus())return;
         int guard=generation;
         callIQ(automatic?"history":"openHistory",0,h->{
             if(!h.optBoolean("ok")){auditHistory(h.optString("reason","Histórico indisponível"));return;}
@@ -231,7 +231,7 @@ public final class MainActivity extends Activity {
         return android.text.format.DateFormat.format("dd/MM HH:mm:ss",t).toString();
     }
     private void display(){
-        journal.setText((hot?"Pausa térmica · calor elevado\n":lastHeat==2?"Calor moderado · intervalo de 8 s\n":"")+captureInfo+" · "+(web!=null&&web.hasFocus()?"IQ com foco":"IQ sem foco")+"\n"+scene+"\n"+visual+"\n"+(last.signal.isEmpty()?"":last.report()+"\n\n")+"SIMULAÇÃO · "+minutes+" min · leituras incompletas "+incomplete+"\n"+model.summary()+
+        journal.setText((lastHeat>=2?"Calor · intervalo de 8 s\n":"")+captureInfo+" · "+(web!=null&&web.hasFocus()?"IQ com foco":"IQ sem foco")+"\n"+scene+"\n"+visual+"\n"+(last.signal.isEmpty()?"":last.report()+"\n\n")+"SIMULAÇÃO · "+minutes+" min · leituras incompletas "+incomplete+"\n"+model.summary()+
             "\n"+(pending.isEmpty()?"":"Em curso · "+pending+"\n")+history);
         journal.scrollTo(0,0);
     }
@@ -283,7 +283,7 @@ public final class MainActivity extends Activity {
     }
     private final Runnable launch=this::autoStart;
     private void autoStart(){
-        if(paused||hot||!foreground||running||!hasWindowFocus()||crop.getVisibility()==View.VISIBLE)return;
+        if(paused||!foreground||running||!hasWindowFocus()||crop.getVisibility()==View.VISIBLE)return;
         ready=inRoom();
         if(!ready){
             info.setText("Entre na sala da IQ. A leitura começa sozinha.");
@@ -293,7 +293,7 @@ public final class MainActivity extends Activity {
     }
     private void schedule(long delay){
         main.removeCallbacks(launch);
-        if(foreground&&!paused&&!hot)main.postDelayed(launch,delay);
+        if(foreground&&!paused)main.postDelayed(launch,delay);
     }
     private final PowerManager.OnThermalStatusChangedListener temperature=this::checkHeat;
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -325,7 +325,6 @@ public final class MainActivity extends Activity {
         });
         LinearLayout bar=new LinearLayout(this);
         area=button("Área",v->{
-            if(hot)return;
             paused=false;
             if(crop.getVisibility()==View.VISIBLE||roi!=null){
                 resetArea();schedule(400);return;
@@ -334,18 +333,16 @@ public final class MainActivity extends Activity {
             crop.setVisibility(View.VISIBLE);area.setText("Auto área");
         });
         format=button("Auto",v->{
-            if(hot)return;
             mode=(mode+1)%3;
             format.setText(new String[]{"Auto","Linha","Velas"}[mode]);
             paused=false;hideCrop();stop("Reconhecendo o gráfico…");schedule(400);
         });
         read=button("Pausar",v->{
-            if(hot)return;
             if(showing)toggleJournal();
             paused=!paused;hideCrop();
             stop(paused?"Leitura pausada.":"Buscando o gráfico…");schedule(250);
         });
-        Button reload=button("IQ",v->{if(updates!=null&&updates.available()){updates.offer();return;}if(!hot){paused=false;resetArea();web.loadUrl(ROOM);}});
+        Button reload=button("IQ",v->{if(updates!=null&&updates.available()){updates.offer();return;}paused=false;resetArea();web.loadUrl(ROOM);});
         try(java.io.InputStream input=getAssets().open("practice.js");
             java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){
             byte[] buf=new byte[4096];int len;
@@ -359,7 +356,6 @@ public final class MainActivity extends Activity {
         });
         demo.setOnLongClickListener(v->{if(!armed&&key.isEmpty())armDemo();return true;});
         Button historyButton=button("Hist. IQ",v->{
-            if(hot)return;
             if(!paused){Toast.makeText(this,"Pause a leitura antes de abrir o histórico da IQ.",Toast.LENGTH_SHORT).show();return;}
             if(showing)toggleJournal();
             openHistory(false);
@@ -373,7 +369,7 @@ public final class MainActivity extends Activity {
         }
         read.setTextColor(INK);read.setBackgroundColor(MINT);
         root.addView(bar);
-        updates=new Updates(this,reload,()->foreground&&!hot&&!isFinishing()&&!isDestroyed(),()->{
+        updates=new Updates(this,reload,()->foreground&&!isFinishing()&&!isDestroyed(),()->{
             paused=true;stop("Atualização solicitada. Toque em Retomar para voltar.");
         });
         reload.setOnLongClickListener(v->{updates.check(true);return true;});
@@ -413,7 +409,6 @@ public final class MainActivity extends Activity {
             }
             @Override public void onPageFinished(WebView v,String url){
                 ready=inRoom();
-                if(hot)return;
                 if(!running&&!paused){info.setText(ready?"Procurando gráfico…":"Conclua o acesso na página da IQ.");schedule(1300);}
             }
             @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError error){
@@ -423,41 +418,16 @@ public final class MainActivity extends Activity {
         stage.addView(web);crop=new Crop(this);stage.addView(crop);hideCrop();
         root.addView(stage,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
         web.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
-            if(!hot&&(r-l!=or-ol||b-t!=ob-ot)){resetArea();schedule(1400);}
+            if((r-l!=or-ol||b-t!=ob-ot)){resetArea();schedule(1400);}
         });
         power=getSystemService(PowerManager.class);
         checkHeat(power.getCurrentThermalStatus());
-        if(!hot)web.loadUrl(ROOM);
+        web.loadUrl(ROOM);
     }
     private int lastHeat=-1;
     private void checkHeat(int level){
-        boolean changed=lastHeat!=level;
+        // Thermal status affects sampling only. Android controls the device lifecycle.
         lastHeat=level;
-        if(ThermalPolicy.pause(level)){
-            if(hot)return;
-            // Heat blocks work independently of user pause. Never replay an uncertain order.
-            hot=true;
-            if(awaitingIQ)paused=true;
-            if(showing)toggleJournal();
-            stop("Calor elevado · leitura suspensa. Aguarde o Galaxy esfriar.");
-            record(clock(System.currentTimeMillis())+" · Pausa térmica · nível Android "+level);
-            hideCrop();web.onPause();web.pauseTimers();web.setVisibility(View.INVISIBLE);
-        }else if(hot){
-            hot=false;
-            if(foreground){
-                web.setVisibility(View.VISIBLE);web.resumeTimers();web.onResume();
-                if(web.getUrl()==null)web.loadUrl(ROOM);
-            }
-            if(paused){
-                info.setText("Temperatura reduziu. Confira a IQ antes de retomar.");
-            }else{
-                count=0;
-                info.setText("Temperatura reduziu. Reiniciando as três leituras.");
-                schedule(2500);
-            }
-        }else if(changed&&foreground&&level==PowerManager.THERMAL_STATUS_MODERATE){
-            Toast.makeText(this,"Calor moderado · capturas intermediárias a cada 8 s",Toast.LENGTH_SHORT).show();
-        }
     }
     private void stop(String message){
         if(awaitingIQ)receipt("Retorno incerto · confira a IQ");
@@ -484,7 +454,7 @@ public final class MainActivity extends Activity {
     private final Runnable deadlineTask=this::expireRound;
     private void startRead(){
         checkHeat(power.getCurrentThermalStatus());
-        if(hot||!foreground)return;
+        if(!foreground)return;
         if(!ready||!inRoom()){info.setText("Abra a sala da IQ antes de iniciar.");return;}
         if(paused||crop.getVisibility()==View.VISIBLE)return;
         if(web.getWidth()<100||web.getHeight()<100){schedule(1500);return;}
@@ -623,7 +593,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onWindowFocusChanged(boolean focus){
         super.onWindowFocusChanged(focus);
-        if(web==null||hot||paused)return;
+        if(web==null||paused)return;
         if(!focus&&(running||!key.isEmpty()||checking))stop("Aguardando o retorno à sala.");
         if(focus&&!running)schedule(1200);
     }
@@ -631,14 +601,14 @@ public final class MainActivity extends Activity {
         super.onResume();foreground=true;
         power.addThermalStatusListener(getMainExecutor(),temperature);
         checkHeat(power.getCurrentThermalStatus());
-        if(!hot){web.setVisibility(View.VISIBLE);web.onResume();web.resumeTimers();schedule(1200);updates.check(false);}
+        web.setVisibility(View.VISIBLE);web.onResume();web.resumeTimers();schedule(1200);updates.check(false);
     }
     @Override protected void onPause(){
         foreground=false;power.removeThermalStatusListener(temperature);
-        if(!hot){resetArea();stop("Pausado em segundo plano.");}
+        resetArea();stop("Pausado em segundo plano.");
         web.onPause();web.pauseTimers();super.onPause();
     }
-    @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(!hot){resetArea();schedule(1500);}}
+    @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);resetArea();schedule(1500);}
     @Override protected void onDestroy(){generation++;running=false;main.removeCallbacksAndMessages(null);analyze.shutdown();web.destroy();super.onDestroy();}
     private final class Crop extends View{
         final Rect rect=new Rect();int x,y;final Paint paint=new Paint();

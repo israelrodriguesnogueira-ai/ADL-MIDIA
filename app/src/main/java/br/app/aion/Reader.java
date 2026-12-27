@@ -403,7 +403,6 @@ final class LiveTrack {
 
 // Android PowerManager thermal status values, not degrees.
 final class ThermalPolicy {
-    static boolean pause(int status){return status>=3;}
     static long interval(int status){return status>=2?8000L:status==1?4000L:2000L;}
     static long delay(int status,long remaining){return Math.max(1,Math.min(interval(status),remaining));}
 }

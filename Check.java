@@ -160,7 +160,11 @@ public class Check {
   ok(!Lab.expired(21999)&&Lab.expired(22000)&&Lab.expired(48000));
   ok(Lab.audit(-.01).contains("queda")&&Lab.audit(.01).contains("alta")&&Lab.audit(0).contains("empate"));
   System.out.println("Decision timing and audit OK");
-  for(int level=0;level<=6;level++)ok(ThermalPolicy.pause(level)==(level>=3));
+  for(int level=0;level<=6;level++){
+   long step=ThermalPolicy.interval(level);
+   ok(step>0&&step<=8000&&ThermalPolicy.delay(level,24000)==step);
+   ok(ThermalPolicy.delay(level,191)==191);
+  }
   ok(ThermalPolicy.interval(0)==2000&&ThermalPolicy.interval(1)==4000&&ThermalPolicy.interval(2)==8000);
   long elapsed=0;
   for(int level:new int[]{0,1,2,2,2})elapsed+=ThermalPolicy.delay(level,24000-elapsed);
