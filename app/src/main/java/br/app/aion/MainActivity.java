@@ -567,6 +567,16 @@ public final class MainActivity extends Activity {
                     }
                 }
                 int width=right-left+1,height=bottom-top+1;
+                if(color==2&&width>=40&&height>=14){
+                    // A candle touching the notification can extend its bounding box.
+                    int[] rows=new int[height];
+                    for(int j=0;j<size;j++)rows[queue[j]/w-top]++;
+                    int first=0,last=height-1;
+                    while(first<=last&&rows[first]<width*.55)first++;
+                    while(last>=first&&rows[last]<width*.55)last--;
+                    top+=first;
+                    height=last-first+1;
+                }
                 if(width<40||height<14||size<width*height*.65)continue;
                 double aspect=(double)width/height;
                 if(color==1&&left>w*.72&&aspect>2.35&&aspect<3.15&&
@@ -595,7 +605,7 @@ public final class MainActivity extends Activity {
         }
         due=0;
         rearmPending=true;
-        stop("Resultado visível · aguardando nova opção");
+        stop(rearmClickSent?"Nova opção · aguardando resposta da IQ":"Resultado visível · aguardando nova opção");
         if(!rearmClickSent&&!paused){
             rearmClickSent=true;
             pressIqSurface(button[0]*web.getWidth()/(float)width,button[1]*web.getHeight()/(float)height);
@@ -632,6 +642,11 @@ public final class MainActivity extends Activity {
                             schedule(1800);return;
                         }
                         if(closedFrame(next,w,h,touches,captured))return;
+                        long remaining=due-SystemClock.elapsedRealtime();
+                        if(remaining>0){
+                            schedule(Math.min(remaining,2000));
+                            return;
+                        }
                         if(controls!=null){
                             rearmPending=false;
                             rearmClickSent=false;
@@ -676,7 +691,7 @@ public final class MainActivity extends Activity {
             long remaining=due-SystemClock.elapsedRealtime();
             if(remaining>0){
                 info.setText("Aguardando vencimento · "+((remaining+999)/1000)+" s");
-                schedule(Math.min(remaining,8000));
+                verifyControls();
                 return;
             }
             checkNewOption();
