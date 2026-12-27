@@ -471,7 +471,12 @@ public final class MainActivity extends Activity {
         info=new TextView(this);info.setTextColor(Color.WHITE);info.setTextSize(12);
         info.setPadding(dp(8),dp(2),dp(8),dp(2));info.setLines(2);info.setVerticalScrollBarEnabled(true);info.setMovementMethod(android.text.method.ScrollingMovementMethod.getInstance());
         info.setText("AION Galaxy · Segure IQ para consultar atualizações.");
-        root.addView(info);
+        // Keep the IQ viewport stable as status messages change during capture.
+        Paint.FontMetricsInt statusFont=info.getPaint().getFontMetricsInt();
+        int statusHeight=2*info.getLineHeight()+
+            (statusFont.ascent-statusFont.top)+(statusFont.bottom-statusFont.descent)+
+            info.getPaddingTop()+info.getPaddingBottom();
+        root.addView(info,new LinearLayout.LayoutParams(-1,statusHeight));
         journal=new TextView(this);journal.setTextColor(MINT);journal.setTextSize(14);
         journal.setPadding(dp(12),dp(6),dp(12),dp(6));journal.setTextIsSelectable(true);
         journalPanel=new LinearLayout(this);
