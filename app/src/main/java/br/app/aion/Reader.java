@@ -306,3 +306,56 @@ final class ThermalPolicy {
     static long interval(int status){return status>=2?8000L:status==1?4000L:2000L;}
     static long delay(int status,long remaining){return Math.max(1,Math.min(interval(status),remaining));}
 }
+
+// Pixel evidence only. Never used as a tap target.
+final class SurfaceMap {
+    static int tint(int c){
+        int r=c>>16&255,g=c>>8&255,b=c&255;
+        return g>112&&g>r+40&&g>b+18?1:r>145&&r>g+55&&r>b+48?-1:0;
+    }
+    static int[] locate(int[] pixels,int w,int h){
+        int cols=w/3,rows=h/3;
+        if(cols<24||rows<24)return null;
+        byte[] labels=new byte[cols*rows];
+        int[] queue=new int[labels.length];
+        for(int y=0;y<rows;y++)for(int x=0;x<cols;x++)
+            labels[y*cols+x]=(byte)tint(pixels[(3*y+1)*w+3*x+1]);
+        ArrayList<int[]> blocks=new ArrayList<>();
+        int[] moves={1,-1,cols,-cols};
+        for(int i=0;i<labels.length;i++){
+            int color=labels[i];if(color==0)continue;
+            int left=cols,right=0,top=rows,bottom=0,end=1;
+            queue[0]=i;labels[i]=0;
+            for(int j=0;j<end;j++){
+                int k=queue[j],x=k%cols,y=k/cols;
+                left=Math.min(left,x);right=Math.max(right,x);
+                top=Math.min(top,y);bottom=Math.max(bottom,y);
+                for(int d:moves){
+                    int z=k+d;
+                    if(z<0||z>=labels.length||labels[z]!=color||Math.abs(z%cols-x)>1)continue;
+                    queue[end++]=z;labels[z]=0;
+                }
+            }
+            int a=right-left+1,b=bottom-top+1;
+            if(Math.max(a,b)<Math.max(9,Math.min(rows,cols)/8)||Math.min(a,b)<Math.max(4,Math.min(rows,cols)*.055)||
+               Math.max(a,b)>6*Math.min(a,b)||end<.5*a*b||a*b>labels.length*.12)continue;
+            blocks.add(new int[]{color,(left+right)*50/cols,(top+bottom)*50/rows,a,b});
+        }
+        int[] match=null;
+        for(int[] u:blocks)for(int[] d:blocks){
+            if(u[0]!=1||d[0]!=-1||Math.abs(u[3]-d[3])>.32*u[3]||Math.abs(u[4]-d[4])>.32*u[4])continue;
+            int dx=Math.abs(u[1]-d[1])*cols/100,dy=Math.abs(u[2]-d[2])*rows/100;
+            if(!((dx<=u[3]*.35&&dy<=u[4]*2)||(dy<=u[4]*.35&&dx<=u[3]*2)))continue;
+            if(match!=null)return null;
+            match=new int[]{u[1],u[2],d[1],d[2]};
+        }
+        return match;
+    }
+    static boolean shifted(int[] a,int[] b){
+        if(a!=null&&b!=null)for(int i=0;i<4;i++)if(Math.abs(a[i]-b[i])>4)return true;
+        return false;
+    }
+    static String describe(int[] a){
+        return a==null?"Par visual indefinido":"Centros (%) · verde "+a[0]+","+a[1]+" · vermelho "+a[2]+","+a[3];
+    }
+}

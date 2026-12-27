@@ -74,6 +74,21 @@ public class Check {
   return Reader.analyze(rgb,w,h,0);
  }
  public static void main(String[] a)throws Exception{
+  int[] scene=new int[600*300];
+  ok(SurfaceMap.locate(scene,600,300)==null);
+  int[] prev=null;
+  for(int x:new int[]{480,30}){
+    java.util.Arrays.fill(scene,0);
+    for(int y=0;y<36;y++)for(int k=0;k<99;k++){
+      scene[(y+120)*600+x+k]=0x20ef70;
+      scene[(y+164)*600+x+k]=0xf73531;
+    }
+    int[] pair=SurfaceMap.locate(scene,600,300);
+    ok(pair!=null&&pair[1]<pair[3]);
+    if(prev!=null)ok(SurfaceMap.shifted(prev,pair));
+    prev=pair;
+  }
+  System.out.println("Visual controls repositioned OK");
   ok(Lab.SAMPLE_MS*2==16000&&Lab.ROUND_MS==22000);
   ok(!Lab.expired(21999)&&Lab.expired(22000)&&Lab.expired(48000));
   ok(Lab.audit(-.01).contains("queda")&&Lab.audit(.01).contains("alta")&&Lab.audit(0).contains("empate"));

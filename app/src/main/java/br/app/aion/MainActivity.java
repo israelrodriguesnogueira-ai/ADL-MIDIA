@@ -48,6 +48,7 @@ public final class MainActivity extends Activity {
     }
     private void callIQ(String op,int side,java.util.function.Consumer<org.json.JSONObject> cb){
         if(!foreground||hot||!inRoom()||!hasWindowFocus()||practice==null){
+            if("scene".equals(op)){scene="Página indisponível";return;}
             disarm();info.setText("Sala indisponível. Sem confirmação da IQ.");return;
         }
         int token=generation;
@@ -56,6 +57,7 @@ public final class MainActivity extends Activity {
             if(token!=generation)return;
             try{cb.accept(new org.json.JSONObject(answer));}
             catch(org.json.JSONException|NullPointerException e){
+                if("scene".equals(op)){scene="Controles não verificáveis";return;}
                 disarm();info.setText("Resposta indisponível. Confira o histórico antes de repetir.");
             }
         });
@@ -76,7 +78,7 @@ public final class MainActivity extends Activity {
                 String fields=answer.optString("summary","");
                 if(!answer.optBoolean("ok")){
                     last.delivery="Prévia local · "+answer.optString("reason","Dados indisponíveis")+" · "+fields;
-                    save();info.setText(title+" · Prévia local\n"+fields+"\nSem clique · "+answer.optString("reason","Confira na IQ"));
+                    record(last.report());info.setText(title+" · Prévia local\n"+fields+"\nSem clique · "+answer.optString("reason","Confira na IQ"));
                     return;
                 }
                 // Pause visual measurement while the platform may be obscuring the chart.
@@ -155,10 +157,54 @@ public final class MainActivity extends Activity {
                 int guard=generation;
                 main.postDelayed(()->{
                     if(guard!=generation||!foreground||hot||!paused||!hasWindowFocus())return;
-                    callIQ("history",0,h->info.setText("Clique solicitado · aceite não confirmado. "+
-                      (h.optBoolean("ok")?"Confira a operação no histórico da IQ.":h.optString("reason"))));
+                    openHistory(true);
                 },3500);
             }
+        });
+    }
+    private String visual="Aguardando captura",scene="Aguardando controles";
+    private int[] previousPair;
+    private boolean moved;
+    private int sceneRequest;
+    private void observe(int[] pair){
+        if(SurfaceMap.shifted(previousPair,pair))moved=true;
+        previousPair=pair;
+        visual=SurfaceMap.describe(pair)+(moved?" · posição mudou":"");
+        int request=++sceneRequest;
+        if(showing)display();
+        callIQ("scene",0,r->{
+            if(request!=sceneRequest)return;
+            scene=r.optString("summary","Controles indisponíveis");
+            org.json.JSONArray up=r.optJSONArray("up"),down=r.optJSONArray("down");
+            if(pair!=null&&up!=null&&down!=null){
+                boolean match=Math.abs(up.optInt(0)-pair[0])<=5&&Math.abs(up.optInt(1)-pair[1])<=5&&
+                    Math.abs(down.optInt(0)-pair[2])<=5&&Math.abs(down.optInt(1)-pair[3])<=5;
+                scene+=match?" · posições conferem":" · posições divergem";
+            }
+            if(showing)display();
+        });
+    }
+    private void auditHistory(String message){
+        record(clock(System.currentTimeMillis())+" · "+message);
+        info.setText(message);
+    }
+    private void verifyPanel(int guard,int attempt){
+        main.postDelayed(()->{
+            if(generation!=guard||!foreground||hot||!paused||!hasWindowFocus()||!inRoom())return;
+            callIQ("historyState",0,h->{
+                if(h.optBoolean("ok"))auditHistory(h.optString("summary"));
+                else if(attempt<3)verifyPanel(guard,attempt+1);
+                else auditHistory("Histórico não verificado · aceite desconhecido. Confira na IQ.");
+            });
+        },attempt==1?500:1100);
+    }
+    private void openHistory(boolean automatic){
+        if(!paused||hot||!foreground||!inRoom()||!hasWindowFocus())return;
+        int guard=generation;
+        callIQ(automatic?"history":"openHistory",0,h->{
+            if(!h.optBoolean("ok")){auditHistory(h.optString("reason","Histórico indisponível"));return;}
+            auditHistory("Histórico solicitado · aguardando o painel da IQ");
+            verifyPanel(guard,1);
         });
     }
     private int misses;
@@ -183,7 +229,7 @@ public final class MainActivity extends Activity {
         return android.text.format.DateFormat.format("dd/MM HH:mm:ss",t).toString();
     }
     private void display(){
-        journal.setText((hot?"Pausa térmica · calor elevado\n":lastHeat==2?"Calor moderado · intervalo de 8 s\n":"")+(last.signal.isEmpty()?"":last.report()+"\n\n")+"SIMULAÇÃO · "+minutes+" min · leituras incompletas "+incomplete+"\n"+model.summary()+
+        journal.setText((hot?"Pausa térmica · calor elevado\n":lastHeat==2?"Calor moderado · intervalo de 8 s\n":"")+scene+"\n"+visual+"\n"+(last.signal.isEmpty()?"":last.report()+"\n\n")+"SIMULAÇÃO · "+minutes+" min · leituras incompletas "+incomplete+"\n"+model.summary()+
             "\n"+(pending.isEmpty()?"":"Em curso · "+pending+"\n")+history);
         journal.scrollTo(0,0);
     }
@@ -310,9 +356,15 @@ public final class MainActivity extends Activity {
             Toast.makeText(this,"Prévia automática após 3/3 em qualquer conta. Você confirma na IQ. Segure Prévia para o modo Demo opcional.",Toast.LENGTH_LONG).show();
         });
         demo.setOnLongClickListener(v->{if(!armed&&key.isEmpty())armDemo();return true;});
+        Button historyButton=button("Hist. IQ",v->{
+            if(hot)return;
+            if(!paused){Toast.makeText(this,"Pause a leitura antes de abrir o histórico da IQ.",Toast.LENGTH_SHORT).show();return;}
+            if(showing)toggleJournal();
+            openHistory(false);
+        });
         log=button("Diário",v->toggleJournal());
         log.setOnLongClickListener(v->{chooseTime();return true;});
-        for(Button b:new Button[]{reload,area,format,log,demo,read}){
+        for(Button b:new Button[]{reload,area,format,log,historyButton,demo,read}){
             b.setTextSize(12);b.setPadding(1,0,1,0);
             LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,dp(40),1);
             params.setMargins(1,1,1,1);bar.addView(b,params);
@@ -427,6 +479,7 @@ public final class MainActivity extends Activity {
         if(paused||crop.getVisibility()==View.VISIBLE)return;
         if(web.getWidth()<100||web.getHeight()<100){schedule(1500);return;}
         live=new LiveTrack();count=0;noClick="Modo de leitura";retries.reset();generation++;running=true;
+        moved=false;scene="Lendo controles";visual="Aguardando captura";
         roundStart=SystemClock.elapsedRealtime();
         main.removeCallbacks(deadlineTask);main.postDelayed(deadlineTask,Lab.ROUND_MS);
         read.setText("Pausar");
@@ -444,7 +497,12 @@ public final class MainActivity extends Activity {
         long captured=SystemClock.elapsedRealtime();
         if(!pending.isEmpty()&&captured<due){main.postDelayed(tick,due-captured);return;}
         int token=generation,selectedMode=mode;
-        boolean manual=roi!=null;Rect r=manual?new Rect(roi):new Rect(0,0,web.getWidth(),web.getHeight());int[] xy=new int[2];web.getLocationInWindow(xy);r.offset(xy[0],xy[1]);
+        boolean manual=roi!=null;
+        Rect r=new Rect(0,0,web.getWidth(),web.getHeight());
+        Rect selected=manual?new Rect(roi):null;
+        int fullW=r.width(),fullH=r.height();
+        boolean inspect=pending.isEmpty()&&!interim(captured);
+        int[] xy=new int[2];web.getLocationInWindow(xy);r.offset(xy[0],xy[1]);
         float ratio=Math.min(1f,Math.min(900f/Math.max(r.width(),r.height()),540f/Math.min(r.width(),r.height())));
         int w=Math.max(1,Math.round(r.width()*ratio)),h=Math.max(1,Math.round(r.height()*ratio));
         Bitmap image=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
@@ -455,8 +513,17 @@ public final class MainActivity extends Activity {
                 analyze.execute(()->{
                     int[] pixels=new int[w*h];
                     image.getPixels(pixels,0,w,0,0,w,h);image.recycle();
-                    Reader.Sample sample=Reader.find(pixels,w,h,selectedMode,manual);
-                    main.post(()->{if(token==generation&&running)accept(sample,captured);});
+                    int[] pair=inspect?SurfaceMap.locate(pixels,w,h):null;
+                    int pw=w,ph=h;
+                    if(selected!=null){
+                        int left=selected.left*w/fullW,top=selected.top*h/fullH;
+                        pw=Math.max(1,selected.right*w/fullW-left);ph=Math.max(1,selected.bottom*h/fullH-top);
+                        int[] plot=new int[pw*ph];
+                        for(int i=0;i<ph;i++)System.arraycopy(pixels,(top+i)*w+left,plot,i*pw,pw);
+                        pixels=plot;
+                    }
+                    Reader.Sample sample=Reader.find(pixels,pw,ph,selectedMode,manual);
+                    main.post(()->{if(token==generation&&running){if(inspect)observe(pair);accept(sample,captured);}});
                 });
             },main);
         }catch(IllegalArgumentException e){image.recycle();resetArea();schedule(1600);}
@@ -517,7 +584,7 @@ public final class MainActivity extends Activity {
             record(clock(now)+" · "+audit+" · sem envio · "+live.summary());
             stop(audit+" · sem envio");schedule(4000);return;
         }
-        last=new Projection(clock(now)+" · 3/3 · "+elapsedLabel()+" · "+Lab.audit(Lab.Model.score(model.active,features))+" · v"+model.version+" · "+live.summary(),
+        last=new Projection(clock(now)+" · 3/3 · "+elapsedLabel()+" · "+Lab.audit(Lab.Model.score(model.active,features))+" · v"+model.version+" · "+live.summary()+"\n"+visual,
             armed?"Ainda não enviada · "+ticket:"Sem clique · "+noClick,
             armed?"Verificar no histórico da IQ":"Visual em "+minutes+" min");
         record(last.report());

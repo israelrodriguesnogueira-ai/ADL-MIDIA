@@ -44,6 +44,43 @@
    return a.every(x=>rise.includes(x))?1:a.every(x=>fall.includes(x))?-1:0;
  };
  
+ // Observation never submits an order. Labels and pixel candidates remain separate evidence.
+ if(command==='scene'||command==='historyState'||command==='openHistory'){
+   const hist=/^(HISTORICO DE TRADING|HISTORICO DE NEGOCIACOES|TRADING HISTORY|HISTORIAL DE OPERACIONES|HISTORIQUE DE TRADING)$/;
+   const name=e=>norm(e.getAttribute('aria-label')||e.title||e.innerText);
+   const panels=all('dialog[open],[role=dialog],[role=region],aside,section,[role=tabpanel]').filter(e=>{
+     const heading=e.querySelector('h1,h2,h3,[role=heading]');
+     return (hist.test(norm(e.getAttribute('aria-label')))||heading&&visible(heading)&&hist.test(label(heading)))&&visible(e);
+   });
+   const panel=unique(panels);
+   if(command==='historyState'){
+     if(!panel)return fail('Painel do histórico não verificado');
+     const rows=all('tr,[role=row],[data-order-id],[data-position-id]',panel)
+       .filter(e=>!e.querySelector('th,[role=columnheader]')&&visible(e));
+     const ids=[...new Set(rows.map(e=>e.getAttribute('data-order-id')||e.getAttribute('data-position-id')||'')
+       .filter(v=>/^[a-z0-9-]{4,64}$/i.test(v)))];
+     return {ok:true,summary:'Histórico visível · '+rows.length+' linhas detectadas · '+ids.length+' identificadores. Sem vínculo confirmado com a ordem.'};
+   }
+   const overlay=all('dialog[open],[role=dialog],[role=alertdialog],[role=menu],input[type=password]').some(visible);
+   if(command==='openHistory'){
+     if(panel)return {ok:true};
+     if(overlay||panels.length||Date.now()>deadline)return fail('Janela sobreposta ou solicitação vencida');
+     const tab=unique(buttons.filter(b=>enabled(b)&&!b.form&&!b.closest('form,a')&&hist.test(name(b))&&hist.test(label(b))));
+     if(!tab)return fail('Histórico não identificável. Abra na IQ.');
+     tab.click();return {ok:true};
+   }
+   const pos=side=>{
+     const b=unique(buttons.filter(b=>dirOf(b)===side&&enabled(b)));
+     if(!b)return null;
+     const r=b.getBoundingClientRect();
+     return [Math.round((r.x+r.width/2)*100/innerWidth),Math.round((r.y+r.height/2)*100/innerHeight)];
+   };
+   const up=pos(1),down=pos(-1);
+   const asset=unique(all('[role=tab][aria-selected=true],[aria-current=true]').filter(visible)
+       .map(t=>norm(t.innerText.split('\n')[0])).filter(v=>/^[A-Z]{3}\s*\/\s*[A-Z]{3}(?:\s*\(OTC\))?$/.test(v)));
+   const state=panel?'Histórico':overlay?'Janela sobreposta':asset||'Sala IQ';
+   return {ok:true,up,down,summary:state+' · '+(up&&down?'direções identificadas':'direções não verificadas')};
+ }
  // Review is independent of the practice executor. Never select a submit or confirmation action.
  if(command==='review'||command==='inspect'){
    const blocked=reason=>({ok:false,reason,summary:''});
