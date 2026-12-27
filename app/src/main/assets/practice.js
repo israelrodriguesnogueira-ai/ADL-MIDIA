@@ -130,7 +130,7 @@
    const end=readField(/^(HORARIO|EXPIRACAO|VENCIMENTO|EXPIRATION|EXPIRY|EXPIRATION TIME|EXPIRACION|SCADENZA|ABLAUF|ЭКСПИРАЦИЯ)$/, /^(?:[01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/);
    const summary=[pair||'Ativo na IQ',stake||'Valor na IQ',end||'Prazo na IQ'].join(' · ');
    const local=reason=>({ok:false,reason,summary});
-   if(!pair||!stake||!/[1-9]/.test(stake))return local('Confira os campos na IQ');
+   // Fields are informational. Only a verified control that opens confirmation may be clicked.
    if(/(ONE CLICK|1 CLICK|UM CLIQUE|1 CLIQUE|UN CLIC|1 CLIC|UN CLICK|EIN KLICK|ОДИН КЛИК|TEK TIK|SATU KLIK|نقرة واحدة|一键交易|ワンクリック)/.test([norm(document.body.innerText),...buttons.map(b=>norm(b.getAttribute('aria-label')))].join(' ').replace(/[-‑–]/g,' ')))return local('Modo de envio ambíguo');
    const matches=buttons.filter(b=>{
      if(!b.matches('button:not([type]),button[type="button"],[role=button]:not(button)')||b.form||!enabled(b)||

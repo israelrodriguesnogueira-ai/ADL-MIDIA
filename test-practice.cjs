@@ -33,6 +33,19 @@ const fn=fs.readFileSync('app/src/main/assets/practice.js','utf8').trim();
  await page.evaluate(()=>{document.querySelector('section button').type='button';document.body.insertAdjacentHTML('beforeend','<span id="one">Um clique</span>')});
  assert(!(await run('review')).ok);
  await page.evaluate(()=>document.querySelector('#one').remove());
+ await page.evaluate(()=>{
+   document.querySelector('[role=tab]').removeAttribute('aria-selected');
+   const value=document.querySelector('#value');
+   value.parentElement.replaceWith(Object.assign(document.createElement('div'),{textContent:'Invest R$ 2'}));
+ });
+ assert((await run('review','',-1)).ok);
+ assert((await run('inspect','',-1)).ok);
+ assert.equal(await page.title(),'');
+ await page.evaluate(()=>{
+   document.querySelector('dialog').remove();
+   document.querySelector('[role=tab]').setAttribute('aria-selected','true');
+   document.querySelector('section div').outerHTML='<label>Invest<input id="value" value="$ 6"></label>';
+ });
  for(const side of [1,-1]){
    assert((await run('review','',side)).ok);
    assert((await run('inspect','',side)).ok);
