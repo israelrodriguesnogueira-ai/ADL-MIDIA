@@ -523,6 +523,7 @@ public final class MainActivity extends Activity {
                         if(inspect)observe(pair);
                         accept(sample,captured);
                     });
+                });
             },main);
         }catch(IllegalArgumentException e){image.recycle();resetArea();schedule(1600);}
     }

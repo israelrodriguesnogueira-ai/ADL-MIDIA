@@ -67,7 +67,7 @@ final class Reader {
                 if(!stroke(p,w,h,x,y,dim))continue;
                 int lo=y;
                 while(y+1<h&&stroke(p,w,h,x,y+1,dim))y++;
-                if(y-lo>h*.4)continue;
+                if(y-lo>h*.4||lo==0||y==h-1)continue;
                 Segment prev=null;
                 for(Segment q:nearby)if(q.x!=x &&
                     Math.max(lo-q.end,q.top-y)<=2*(x-q.x)+1 &&

@@ -109,6 +109,7 @@ public class Check {
   for(int w:new int[]{270,400,600,900,1200}){
    int h=w/2;
    int[] p=new int[w*h];java.util.Arrays.fill(p,0x313654);
+   for(int x=0;x<w;x++)for(int y=0;y<h/10+x/20;y++)p[y*w+x]=0xfdfdfd;
    for(int x=0;x<w;x++)p[w*(h/3)+x]=0x878899;
    ok(Reader.find(p,w,h,0,false)==null);
    for(int x=w/10;x<8*w/10;x++){
