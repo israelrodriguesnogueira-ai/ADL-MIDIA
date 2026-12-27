@@ -243,6 +243,8 @@ public final class MainActivity extends Activity {
     private String pending="",history="";
     private boolean showing;
     private TextView journal;
+    private LinearLayout journalPanel;
+    private ScrollView journalScroll;
     private Button log;
     private String clock(long t){
         return android.text.format.DateFormat.format("dd/MM HH:mm:ss",t).toString();
@@ -250,7 +252,7 @@ public final class MainActivity extends Activity {
     private void display(){
         journal.setText((lastHeat>=2?"Calor · intervalo de 8 s\n":"")+captureInfo+" · "+(web!=null&&web.hasFocus()?"IQ com foco":"IQ sem foco")+"\n"+scene+"\n"+visual+"\n"+(last.signal.isEmpty()?"":last.report()+"\n\n")+"SIMULAÇÃO · "+minutes+" min · leituras incompletas "+incomplete+"\nVisual até o vencimento · original "+expiryHits+" · inverso "+(expirySamples-expiryHits)+" · total "+expirySamples+"\n"+model.summary()+
             "\n"+(pending.isEmpty()?"":"Em curso · "+pending+"\n")+history);
-        journal.scrollTo(0,0);
+
     }
     private boolean save(){
         display();
@@ -274,9 +276,19 @@ public final class MainActivity extends Activity {
     }
     private void toggleJournal(){
         showing=!showing;
-        journal.setVisibility(showing?View.VISIBLE:View.GONE);
-        info.setVisibility(showing?View.GONE:View.VISIBLE);
-        log.setText(showing?"Voltar":"Diário");display();
+        journalPanel.setVisibility(showing?View.VISIBLE:View.GONE);
+        log.setText(showing?"Voltar":"Diário");
+        if(showing){
+            display();
+            journalScroll.scrollTo(0,0);
+            main.removeCallbacks(tick);
+        }else{
+            web.requestFocus();
+            if(running){
+                main.removeCallbacks(tick);
+                main.postDelayed(tick,300);
+            }else schedule(300);
+        }
     }
     private void chooseTime(){
         if(!paused){Toast.makeText(this,"Pause antes de mudar o prazo.",Toast.LENGTH_SHORT).show();return;}
@@ -302,7 +314,7 @@ public final class MainActivity extends Activity {
     }
     private final Runnable launch=this::autoStart;
     private void autoStart(){
-        if(paused||!foreground||running||!hasWindowFocus()||crop.getVisibility()==View.VISIBLE)return;
+        if(showing||paused||!foreground||running||!hasWindowFocus()||crop.getVisibility()==View.VISIBLE)return;
         ready=inRoom();
         if(!ready){
             info.setText("Entre na sala da IQ. A leitura começa sozinha.");
@@ -381,7 +393,7 @@ public final class MainActivity extends Activity {
         log.setOnLongClickListener(v->{chooseTime();return true;});
         for(Button b:new Button[]{reload,area,format,log,historyButton,demo,read}){
             b.setTextSize(12);b.setPadding(1,0,1,0);
-            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,dp(40),1);
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,dp(36),1);
             params.setMargins(1,1,1,1);bar.addView(b,params);
         }
         read.setTextColor(INK);read.setBackgroundColor(MINT);
@@ -391,14 +403,26 @@ public final class MainActivity extends Activity {
         });
         reload.setOnLongClickListener(v->{updates.check(true);return true;});
         info=new TextView(this);info.setTextColor(Color.WHITE);info.setTextSize(12);
-        info.setPadding(dp(8),dp(2),dp(8),dp(2));info.setLines(3);info.setVerticalScrollBarEnabled(true);info.setMovementMethod(android.text.method.ScrollingMovementMethod.getInstance());
+        info.setPadding(dp(8),dp(2),dp(8),dp(2));info.setLines(2);info.setVerticalScrollBarEnabled(true);info.setMovementMethod(android.text.method.ScrollingMovementMethod.getInstance());
         info.setText("AION Galaxy · Segure IQ para consultar atualizações.");
         root.addView(info);
         journal=new TextView(this);journal.setTextColor(MINT);journal.setTextSize(14);
-        journal.setPadding(dp(12),dp(6),dp(12),dp(6));journal.setLines(3);
-        journal.setVerticalScrollBarEnabled(true);
-        journal.setMovementMethod(android.text.method.ScrollingMovementMethod.getInstance());
-        journal.setVisibility(View.GONE);root.addView(journal);
+        journal.setPadding(dp(12),dp(6),dp(12),dp(6));journal.setTextIsSelectable(true);
+        journalPanel=new LinearLayout(this);
+        journalPanel.setOrientation(LinearLayout.VERTICAL);
+        journalPanel.setBackgroundColor(INK);
+        journalPanel.setClickable(true);
+        journalScroll=new ScrollView(this);
+        journalScroll.setScrollbarFadingEnabled(false);
+        journalScroll.addView(journal,new FrameLayout.LayoutParams(-1,-2));
+        journalPanel.addView(journalScroll,new LinearLayout.LayoutParams(-1,0,1));
+        Button copy=button("Copiar diário",v->{
+            android.content.ClipboardManager clipboard=getSystemService(android.content.ClipboardManager.class);
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Diário AION",journal.getText().toString()));
+            Toast.makeText(this,"Diário copiado",Toast.LENGTH_SHORT).show();
+        });
+        journalPanel.addView(copy,new LinearLayout.LayoutParams(-1,dp(42)));
+        journalPanel.setVisibility(View.GONE);
         minutes=getSharedPreferences("lab",0).getInt("horizon",10);openLab();
         FrameLayout stage=new FrameLayout(this);
         web=new WebView(this);
@@ -433,6 +457,7 @@ public final class MainActivity extends Activity {
             }
         });
         stage.addView(web);crop=new Crop(this);stage.addView(crop);hideCrop();
+        stage.addView(journalPanel,new FrameLayout.LayoutParams(-1,-1));
         root.addView(stage,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
         web.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             if((r-l!=or-ol||b-t!=ob-ot)){resetArea();schedule(1400);}
@@ -572,7 +597,7 @@ public final class MainActivity extends Activity {
                     int[] next=ClosedOption.find(pixels,w,h);
                     int[] controls=SurfaceMap.locate(pixels,w,h);
                     main.post(()->{
-                        if(token!=generation||paused||!foreground||!rearmPending||running)return;
+                        if(token!=generation||paused||showing||!foreground||!rearmPending||running)return;
                         if(width!=web.getWidth()||height!=web.getHeight()||touches!=iqTouches){
                             schedule(1800);return;
                         }
@@ -596,7 +621,7 @@ public final class MainActivity extends Activity {
         web.evaluateJavascript(("(() => {\n  const label = element => (element.innerText || element.getAttribute('aria-label') || '')\n    .normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').trim().replace(/^\\+\\s*/, '').toLowerCase();\n  if (document.hidden || !document.hasFocus()) return 'wait';\n  const buttons = [...document.querySelectorAll('button,[role=button]')].filter(element => {\n    const box = element.getBoundingClientRect();\n    return box.width > 0 && box.height > 0 && element.contains(document.elementFromPoint(\n      box.left + box.width / 2, box.top + box.height / 2\n    ));\n  });\n  const next = buttons.filter(element => /^(nova opcao|nova operacao|new option|new trade)$/.test(label(element)));\n  if (ALLOW_CLICK && next.length === 1 && !next[0].disabled && next[0].getAttribute('aria-disabled') !== 'true') {\n    next[0].click();\n    return 'clicked';\n  }\n  const labels = buttons.map(label);\n  if (!next.length && labels.some(text => /^(acima|higher)$/.test(text))\n      && labels.some(text => /^(abaixo|lower)$/.test(text))) return 'ready';\n  return 'wait';\n})()").replace("ALLOW_CLICK",rearmClickSent?"false":"true"),result->{
             rearmChecking=false;
             if("\"clicked\"".equals(result))rearmClickSent=true;
-            if(token!=generation||paused||!foreground||!inRoom())return;
+            if(token!=generation||paused||showing||!foreground||!inRoom())return;
             if(rearmClickSent&&"\"clicked\"".equals(result)){
                 record(clock(System.currentTimeMillis())+" · Nova opção · clique solicitado");
             }
@@ -614,7 +639,7 @@ public final class MainActivity extends Activity {
         checkHeat(power.getCurrentThermalStatus());
         if(!foreground)return;
         if(!ready||!inRoom()){info.setText("Abra a sala da IQ antes de iniciar.");return;}
-        if(paused||crop.getVisibility()==View.VISIBLE)return;
+        if(showing||paused||crop.getVisibility()==View.VISIBLE)return;
         if(web.getWidth()<100||web.getHeight()<100){schedule(1500);return;}
         if(hasWindowFocus()&&web.isShown()&&!showing&&!web.hasFocus())web.requestFocus();
         if(rearmPending){
@@ -637,7 +662,7 @@ public final class MainActivity extends Activity {
     }
     private final Runnable tick=this::capture;
     private void capture(){
-        if(!running)return;
+        if(!running||showing)return;
         checkHeat(power.getCurrentThermalStatus());
         if(!running)return;
         if(!hasWindowFocus()||!foreground||!inRoom()||!web.isShown()||(roi!=null&&(roi.right>web.getWidth()||roi.bottom>web.getHeight()))){
@@ -656,7 +681,7 @@ public final class MainActivity extends Activity {
         Bitmap image=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
         try{
             PixelCopy.request(getWindow(),r,image,status->{
-                if(!running||token!=generation){image.recycle();return;}
+                if(!running||showing||token!=generation){image.recycle();return;}
                 if(status!=PixelCopy.SUCCESS){image.recycle();if(!pending.isEmpty()&&captured<due){scheduleFollowUp();return;}if(interim(captured))nextFrame();else retry("Falha de captura Android ("+status+").");return;}
                 analyze.execute(()->{
                     int[] pixels=new int[w*h];
@@ -665,7 +690,7 @@ public final class MainActivity extends Activity {
                     int[] pair=inspect&&!manual?SurfaceMap.locate(pixels,w,h):null;
                     Reader.Sample sample=Reader.find(pixels,w,h,selectedMode,manual);
                     main.post(()->{
-                        if(token!=generation||!running)return;
+                        if(token!=generation||!running||showing)return;
                         if(!manual&&r.width()==web.getWidth()&&r.height()==web.getHeight()
                             &&closedFrame(closed,w,h,touches,captured))return;
                         captureInfo=(manual?"Área ":"Tela ")+w+"×"+h+" · "+
@@ -727,7 +752,7 @@ public final class MainActivity extends Activity {
             String row=pending;pending="";last.review="Visual · "+outcome+" · "+detail;
             record(row+"\n"+clock(System.currentTimeMillis())+" · "+detail+" · "+outcome);
             if(previewRequested)rearmPending=true;
-            stop("Virtual · "+outcome+" · "+detail+"\n"+model.summary());schedule(15000);return;
+            stop("Virtual · "+outcome+" · "+detail+"\n"+model.summary());schedule(rearmPending?350:15000);return;
         }
         if(Lab.expired(SystemClock.elapsedRealtime()-roundStart)){expireRound();return;}
         if(interim(captured)){
