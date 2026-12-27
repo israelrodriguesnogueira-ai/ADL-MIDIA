@@ -105,6 +105,7 @@ public final class MainActivity extends Activity {
             try{
                 org.json.JSONObject answer=new org.json.JSONObject(raw);
                 String fields=answer.optString("summary","");
+                if(!fields.isEmpty())readExpiry(fields);
                 boolean nativeTap=answer.optBoolean("nativeTap")&&pair!=null&&
                     canPrepareReview(token,touches,until)&&!previewRequested&&web.hasFocus()&&
                     pair==previousPair&&SystemClock.elapsedRealtime()-pairCaptured<1500&&
@@ -210,6 +211,33 @@ public final class MainActivity extends Activity {
     private double[] features;
     private int forecast,alt,minutes;
     private long due;
+    private int expirySamples,expiryHits;
+    private long expiryDue;
+    private String expiryNote;
+
+    private void readExpiry(String fields){
+        String time=fields.substring(fields.lastIndexOf('·')+1).trim();
+        if(!time.matches("(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?"))return;
+        String[] parts=time.split(":");
+        java.util.Calendar target=java.util.Calendar.getInstance();
+        target.set(java.util.Calendar.HOUR_OF_DAY,Integer.parseInt(parts[0]));
+        target.set(java.util.Calendar.MINUTE,Integer.parseInt(parts[1]));
+        target.set(java.util.Calendar.SECOND,parts.length==3?Integer.parseInt(parts[2]):0);
+        target.set(java.util.Calendar.MILLISECOND,0);
+        long wait=target.getTimeInMillis()-System.currentTimeMillis();
+        if(wait<0){
+            target.add(java.util.Calendar.DATE,1);
+            wait=target.getTimeInMillis()-System.currentTimeMillis();
+        }
+        if(wait<2000||wait>3600000L||!pending.contains(" → ")||!pending.contains(" · "))return;
+        expiryDue=SystemClock.elapsedRealtime()+wait;
+        due=expiryDue;
+        expiryNote="IQ "+time+" · relógio do Galaxy";
+        pending=pending.substring(0,pending.indexOf(" → "))+" → "+clock(target.getTimeInMillis())+pending.substring(pending.indexOf(" · "))+" · "+expiryNote;
+        save();
+        main.removeCallbacks(tick);
+        scheduleFollowUp();
+    }
     private boolean previewRequested;
     private String pending="",history="";
     private boolean showing;
@@ -219,13 +247,13 @@ public final class MainActivity extends Activity {
         return android.text.format.DateFormat.format("dd/MM HH:mm:ss",t).toString();
     }
     private void display(){
-        journal.setText((lastHeat>=2?"Calor · intervalo de 8 s\n":"")+captureInfo+" · "+(web!=null&&web.hasFocus()?"IQ com foco":"IQ sem foco")+"\n"+scene+"\n"+visual+"\n"+(last.signal.isEmpty()?"":last.report()+"\n\n")+"SIMULAÇÃO · "+minutes+" min · leituras incompletas "+incomplete+"\n"+model.summary()+
+        journal.setText((lastHeat>=2?"Calor · intervalo de 8 s\n":"")+captureInfo+" · "+(web!=null&&web.hasFocus()?"IQ com foco":"IQ sem foco")+"\n"+scene+"\n"+visual+"\n"+(last.signal.isEmpty()?"":last.report()+"\n\n")+"SIMULAÇÃO · "+minutes+" min · leituras incompletas "+incomplete+"\nVisual até o vencimento · original "+expiryHits+" · inverso "+(expirySamples-expiryHits)+" · total "+expirySamples+"\n"+model.summary()+
             "\n"+(pending.isEmpty()?"":"Em curso · "+pending+"\n")+history);
         journal.scrollTo(0,0);
     }
     private boolean save(){
         display();
-        boolean ok=db.edit().putString("state",model.save()).putString("pending",pending)
+        boolean ok=db.edit().putInt("expirySamples",expirySamples).putInt("expiryHits",expiryHits).putString("state",model.save()).putString("pending",pending)
             .putString("signal",last.signal).putString("delivery",last.delivery).putString("review",last.review)
             .putInt("incomplete",incomplete).putBoolean("awaitingIQ",awaitingIQ)
             .putString("history",history).putInt("minutes",minutes).commit();
@@ -264,6 +292,8 @@ public final class MainActivity extends Activity {
         model=Lab.Model.load(db.getString("state",""));
         pending=db.getString("pending","");history=db.getString("history","");
         last=new Projection(db.getString("signal",""),db.getString("delivery",""),db.getString("review",""));
+        expirySamples=db.getInt("expirySamples",0);
+        expiryHits=db.getInt("expiryHits",0);
         incomplete=db.getInt("incomplete",0);
         awaitingIQ=db.getBoolean("awaitingIQ",false);
         if(awaitingIQ)receipt("Retorno incerto após reinício · confira a IQ");
@@ -523,11 +553,20 @@ public final class MainActivity extends Activity {
                 String progress=match==null?"Quadro sem referência comparável":
                     "Deslocamento visual "+Math.round(match.delta)+" px";
                 info.setText("3/3 · "+Lab.direction(forecast)+" · conferência visual em "+
-                    ((due-captured+999)/1000)+" s\n"+progress+"\n"+last.delivery);
+                    ((due-captured+999)/1000)+" s · "+expiryNote+"\n"+progress+"\n"+last.delivery);
                 scheduleFollowUp();return;
             }
             int actual=Lab.outcome(match,captured-due);
-            String outcome=model.settle(features,forecast,alt,actual);
+            String outcome;
+            if(expiryDue>0){
+                if(actual!=0){
+                    expirySamples++;
+                    if(actual==forecast)expiryHits++;
+                }
+                outcome="Visual no vencimento · "+(actual==0?"inconclusivo":actual==forecast?"original acertou":"inverso acertou");
+            }else{
+                outcome="Prazo local · "+model.settle(features,forecast,alt,actual);
+            }
             String detail=captured-due>2000?"captura atrasada":match==null?"histórico incompatível ou repetido":
                 "Δ visual "+Math.round(match.delta)+" px"+(actual==0?" · abaixo da margem":"");
             String row=pending;pending="";last.review="Visual · "+outcome+" · "+detail;
@@ -584,6 +623,8 @@ public final class MainActivity extends Activity {
 
         Reader.Sample s=samples[2];
         long duration=minutes*60000L;
+        expiryDue=0;
+        expiryNote="Vencimento IQ não lido";
         previewRequested=false;
         due=SystemClock.elapsedRealtime()+duration;
         pending=clock(now)+" → "+clock(now+duration)+" · "+(s.line?"linha":"velas")+
