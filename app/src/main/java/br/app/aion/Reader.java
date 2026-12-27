@@ -44,14 +44,29 @@ final class Reader {
         }
     }
     static Sample line(int[] p,int w,int h) {
+        Sample original=linePass(p,w,h,false);
+        return original!=null?original:linePass(p,w,h,true);
+    }
+    // Recover dim neutral strokes only where they contrast with their local background.
+    static boolean stroke(int[] p,int w,int h,int x,int y,boolean dim){
+        int c=p[y*w+x];
+        if(!dim)return bright(c);
+        if(y<3||y+3>=h)return false;
+        if(x>=10&&x+10<w&&p[y*w+x-10]==c&&p[y*w+x+10]==c)return false;
+        int r=(c>>16)&255,g=(c>>8)&255,b=c&255;
+        if(Math.min(r,Math.min(g,b))<82||Math.max(r,Math.max(g,b))-Math.min(r,Math.min(g,b))>68)return false;
+        int u=p[(y-3)*w+x],v=p[(y+3)*w+x];
+        return r+g+b>=84+Math.max(((u>>16)&255)+((u>>8)&255)+(u&255),((v>>16)&255)+((v>>8)&255)+(v&255));
+    }
+    static Sample linePass(int[] p,int w,int h,boolean dim) {
         ArrayList<Segment> nearby=new ArrayList<>();
         Segment best=null;
         for(int x=0;x<w;x++){
             for(int k=nearby.size()-1;k>=0;k--) if(x-nearby.get(k).x>3) nearby.remove(k);
             for(int y=0;y<h;y++){
-                if(!bright(p[y*w+x]))continue;
+                if(!stroke(p,w,h,x,y,dim))continue;
                 int lo=y;
-                while(y+1<h&&bright(p[(y+1)*w+x]))y++;
+                while(y+1<h&&stroke(p,w,h,x,y+1,dim))y++;
                 if(y-lo>h*.4)continue;
                 Segment prev=null;
                 for(Segment q:nearby)if(q.x!=x &&
@@ -62,7 +77,7 @@ final class Reader {
                 if(best==null||v.n>best.n)best=v;
             }
         }
-        if(best==null||best.n<Math.max(44,w*.24)||best.x<w*.4)return null;
+        if(best==null||best.n<Math.max(44,w*(dim?.36:.24))||best.x<w*.4)return null;
         int[] ys=new int[best.n];
         Segment q=best;
         for(int i=ys.length-1;i>=0;i--){ys[i]=(q.top+q.end)/2;if(i>0)q=q.prev;}
@@ -83,17 +98,22 @@ final class Reader {
     }
     // Keep horizontal distance between candles. Missing columns must not shift all later samples.
     static Sample candles(int[] p,int w,int h){
+        Sample original=bars(p,w,h,false);
+        if(original!=null||w>600)return original;
+        return bars(p,w,h,true);
+    }
+    static Sample bars(int[] p,int w,int h,boolean compact){
         int[] center=new int[w]; Arrays.fill(center,-1);
         int gap=Math.max(16,w/28),first=-1,last=-1,start=0,stop=-1,weight=0,best=0;
         for(int x=0;x<w;x++){
             int top=h,end=-1;
             for(int y=0;y<h;y++){
                 int c=p[y*w+x],r=(c>>16)&255,g=(c>>8)&255,b=c&255;
-                if((g>90&&g>r+45&&g>b+35)||(r>130&&r>g+65&&r>b+60)){
+                if((compact&&((g>90&&g>r+32&&g>b+18)||(r>115&&r>g+42&&r>b+35)))||(g>90&&g>r+45&&g>b+35)||(r>130&&r>g+65&&r>b+60)){
                     top=Math.min(top,y); end=y;
                 }
             }
-            if(end-top<2||end-top>h*.45)continue;
+            if(end-top<(compact?1:2)||end-top>h*.45)continue;
             // A toolbar stripe and a plot can overlap in x while being far apart in y.
             if(first<0||x-last>gap||Math.abs((top+end)/2-center[last])>Math.max(24,h*.32)){first=x;weight=0;}
             center[x]=(top+end)/2;last=x;weight++;
@@ -107,6 +127,7 @@ final class Reader {
             if(j-i>=1)groups++;
             i=j;
         }
+        if(compact&&(groups<12||best<30))return null;
         if(groups<10||(best<groups*1.25&&groups<20))return null;
         // Median filter then interpolate only within the continuous run.
         int[] smooth=center.clone();
@@ -127,8 +148,12 @@ final class Reader {
         return result;
     }
     static Sample analyze(int[] pixels,int w,int h,int mode){
-        Sample s=mode==2?null:line(pixels,w,h);
-        return s==null&&mode!=1?candles(pixels,w,h):s;
+        if(mode==0){
+            Sample bars=candles(pixels,w,h);
+            if(bars!=null)return bars;
+            return line(pixels,w,h);
+        }
+        return mode==1?line(pixels,w,h):candles(pixels,w,h);
     }
     // In a tall window IQ can render its landscape layout clockwise.
     static int[] straighten(int[] p,int w,int h){
@@ -137,7 +162,15 @@ final class Reader {
         for(int y=0;y<h;y++)for(int x=0;x<w;x++)out[(w-1-x)*h+y]=p[y*w+x];
         return out;
     }
+    static float captureScale(int width,int height,boolean warm){
+        return Math.min(1f,Math.min((warm?900f:1200f)/Math.max(width,height),
+            (warm?540f:675f)/Math.min(width,height)));
+    }
     static Sample find(int[] p,int width,int height,int mode,boolean manual){
+        if(mode==0&&!manual){
+            Sample bars=find(p,width,height,2,false);
+            return bars!=null?bars:find(p,width,height,1,false);
+        }
         int[] frame=straighten(p,width,height);
         int w=Math.max(width,height),h=Math.min(width,height);
         if(manual)return analyze(frame,w,h,mode);

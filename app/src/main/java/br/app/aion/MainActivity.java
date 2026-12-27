@@ -27,6 +27,8 @@ public final class MainActivity extends Activity {
     private Rect roi;
     private boolean running,foreground,ready,hot;
     private int count,generation,mode;
+    private boolean warmCapture;
+    private String captureInfo="Aguardando imagem";
     private boolean paused;
     private String practice,key="",ticket="";
     private Button demo;
@@ -169,7 +171,7 @@ public final class MainActivity extends Activity {
     private void observe(int[] pair){
         if(SurfaceMap.shifted(previousPair,pair))moved=true;
         previousPair=pair;
-        visual=SurfaceMap.describe(pair)+(moved?" · posição mudou":"");
+        visual=roi!=null?"Área selecionada · controles fora da análise visual":SurfaceMap.describe(pair)+(moved?" · posição mudou":"");
         int request=++sceneRequest;
         if(showing)display();
         callIQ("scene",0,r->{
@@ -229,7 +231,7 @@ public final class MainActivity extends Activity {
         return android.text.format.DateFormat.format("dd/MM HH:mm:ss",t).toString();
     }
     private void display(){
-        journal.setText((hot?"Pausa térmica · calor elevado\n":lastHeat==2?"Calor moderado · intervalo de 8 s\n":"")+scene+"\n"+visual+"\n"+(last.signal.isEmpty()?"":last.report()+"\n\n")+"SIMULAÇÃO · "+minutes+" min · leituras incompletas "+incomplete+"\n"+model.summary()+
+        journal.setText((hot?"Pausa térmica · calor elevado\n":lastHeat==2?"Calor moderado · intervalo de 8 s\n":"")+captureInfo+" · "+(web!=null&&web.hasFocus()?"IQ com foco":"IQ sem foco")+"\n"+scene+"\n"+visual+"\n"+(last.signal.isEmpty()?"":last.report()+"\n\n")+"SIMULAÇÃO · "+minutes+" min · leituras incompletas "+incomplete+"\n"+model.summary()+
             "\n"+(pending.isEmpty()?"":"Em curso · "+pending+"\n")+history);
         journal.scrollTo(0,0);
     }
@@ -478,7 +480,7 @@ public final class MainActivity extends Activity {
         if(!ready||!inRoom()){info.setText("Abra a sala da IQ antes de iniciar.");return;}
         if(paused||crop.getVisibility()==View.VISIBLE)return;
         if(web.getWidth()<100||web.getHeight()<100){schedule(1500);return;}
-        live=new LiveTrack();count=0;noClick="Modo de leitura";retries.reset();generation++;running=true;
+        warmCapture=lastHeat>=1;live=new LiveTrack();count=0;noClick="Modo de leitura";retries.reset();generation++;running=true;
         moved=false;scene="Lendo controles";visual="Aguardando captura";
         roundStart=SystemClock.elapsedRealtime();
         main.removeCallbacks(deadlineTask);main.postDelayed(deadlineTask,Lab.ROUND_MS);
@@ -498,33 +500,29 @@ public final class MainActivity extends Activity {
         if(!pending.isEmpty()&&captured<due){main.postDelayed(tick,due-captured);return;}
         int token=generation,selectedMode=mode;
         boolean manual=roi!=null;
-        Rect r=new Rect(0,0,web.getWidth(),web.getHeight());
-        Rect selected=manual?new Rect(roi):null;
-        int fullW=r.width(),fullH=r.height();
+        // Request the selected pixels directly, before scaling. No second capture.
+        Rect r=manual?new Rect(roi):new Rect(0,0,web.getWidth(),web.getHeight());
         boolean inspect=pending.isEmpty()&&!interim(captured);
         int[] xy=new int[2];web.getLocationInWindow(xy);r.offset(xy[0],xy[1]);
-        float ratio=Math.min(1f,Math.min(900f/Math.max(r.width(),r.height()),540f/Math.min(r.width(),r.height())));
+        float ratio=Reader.captureScale(r.width(),r.height(),warmCapture);
         int w=Math.max(1,Math.round(r.width()*ratio)),h=Math.max(1,Math.round(r.height()*ratio));
         Bitmap image=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
         try{
             PixelCopy.request(getWindow(),r,image,status->{
                 if(!running||token!=generation){image.recycle();return;}
-                if(status!=PixelCopy.SUCCESS){image.recycle();if(interim(captured))nextFrame();else retry("Imagem indisponível.");return;}
+                if(status!=PixelCopy.SUCCESS){image.recycle();if(interim(captured))nextFrame();else retry("Falha de captura Android ("+status+").");return;}
                 analyze.execute(()->{
                     int[] pixels=new int[w*h];
                     image.getPixels(pixels,0,w,0,0,w,h);image.recycle();
-                    int[] pair=inspect?SurfaceMap.locate(pixels,w,h):null;
-                    int pw=w,ph=h;
-                    if(selected!=null){
-                        int left=selected.left*w/fullW,top=selected.top*h/fullH;
-                        pw=Math.max(1,selected.right*w/fullW-left);ph=Math.max(1,selected.bottom*h/fullH-top);
-                        int[] plot=new int[pw*ph];
-                        for(int i=0;i<ph;i++)System.arraycopy(pixels,(top+i)*w+left,plot,i*pw,pw);
-                        pixels=plot;
-                    }
-                    Reader.Sample sample=Reader.find(pixels,pw,ph,selectedMode,manual);
-                    main.post(()->{if(token==generation&&running){if(inspect)observe(pair);accept(sample,captured);}});
-                });
+                    int[] pair=inspect&&!manual?SurfaceMap.locate(pixels,w,h):null;
+                    Reader.Sample sample=Reader.find(pixels,w,h,selectedMode,manual);
+                    main.post(()->{
+                        if(token!=generation||!running)return;
+                        captureInfo=(manual?"Área ":"Tela ")+w+"×"+h+" · "+
+                            (sample==null?"sem traçado":(sample.line?"Linha":"Velas")+" · "+sample.n+" pontos");
+                        if(inspect)observe(pair);
+                        accept(sample,captured);
+                    });
             },main);
         }catch(IllegalArgumentException e){image.recycle();resetArea();schedule(1600);}
     }
@@ -561,7 +559,7 @@ public final class MainActivity extends Activity {
             if(key.isEmpty()||armed)info.setText((armed?"Demo · ":"")+"Ao vivo · "+count+"/3 · "+(samples[0].line?"Linha":"Velas")+"\n"+live.summary()+"\nPróxima leitura em "+((checkpoint-captured+999)/1000)+" s");
             nextFrame();return;
         }
-        if(s==null){retry("Procurando linha ou velas.");return;}
+        if(s==null){retry(captureInfo+" · "+new String[]{"Auto","Linha","Velas"}[mode]+".");return;}
         if(count>0&&(s.line!=samples[0].line||s.sameTrace(samples[count-1]))){
             retry("Formato alterado ou imagem repetida.");return;
         }

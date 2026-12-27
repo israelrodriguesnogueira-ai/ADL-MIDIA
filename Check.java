@@ -102,7 +102,33 @@ public class Check {
   }
   return Reader.find(p,w,h,2,false);
  }
+ static void clarity(){
+  ok(Reader.captureScale(400,180,false)==1f);
+  ok(Reader.captureScale(2400,1080,false)==.5f);
+  ok(Reader.captureScale(2400,1080,true)==.375f);
+  for(int w:new int[]{270,400,600,900,1200}){
+   int h=w/2;
+   int[] p=new int[w*h];java.util.Arrays.fill(p,0x313654);
+   for(int x=0;x<w;x++)p[w*(h/3)+x]=0x878899;
+   ok(Reader.find(p,w,h,0,false)==null);
+   for(int x=w/10;x<8*w/10;x++){
+    int y=h*3/4-x/5+(int)(6*Math.sin(x*.075));
+    p[y*w+x]=0x808199;
+   }
+   for(int mode=0;mode<=1;mode++){
+    Reader.Sample s=Reader.find(p,w,h,mode,false);ok(s!=null&&s.line&&s.trend>0);
+   }
+   java.util.Arrays.fill(p,0x313654);
+   for(int i=0;i<40;i++){
+    int x=w/8+i*5,y=h/2-i;
+    for(int dx=0;dx<2;dx++)for(int dy=0;dy<2;dy++)p[(y+dy)*w+x+dx]=i%2==0?0x40936a:0x9a5146;
+   }
+   if(w<=400){Reader.Sample c=Reader.find(p,w,h,0,false);ok(c!=null&&!c.line&&c.trend>0);}
+  }
+  System.out.println("Capture, flat grid, faint lines and compact bars OK");
+ }
  public static void main(String[] a)throws Exception{
+  clarity();
   for(int d:new int[]{-1,1}){
    for(int gap=2;gap<=36;gap++){
     Reader.Sample x=scaled(gap,d,0),y=scaled(gap,d,1),z=scaled(gap,d,2);
