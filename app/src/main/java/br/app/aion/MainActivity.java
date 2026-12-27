@@ -608,6 +608,20 @@ public final class MainActivity extends Activity {
             double score=(dot-sum*ref/n)/Math.sqrt((squares-sum*sum/n)*(refSquares-ref*ref/n));
             return score>0.56;
         }
+        static boolean resultLabel(int[] pixels,int w,int left,int top,int width,int height,String pattern){
+            if(matches(pixels,w,left,top,width,height,pattern))return true;
+            // Candles touching the notification can widen either side.
+            // Compare the title independently of the signed payout below it.
+            String title=pattern.substring(0,360);
+            int titleHeight=Math.round(height*9f/16);
+            for(int trim=1;trim<=width/8;trim++){
+                int panel=width-trim;
+                if(panel<height*2.35||panel>height*2.65)continue;
+                if(matches(pixels,w,left+trim,top,panel,titleHeight,title)
+                    ||matches(pixels,w,left,top,panel,titleHeight,title))return true;
+            }
+            return false;
+        }
         static int[] find(int[] pixels,int w,int h){
             boolean result=false;
             int[] button=null;
@@ -647,7 +661,7 @@ public final class MainActivity extends Activity {
                     button=new int[]{(left+right)/2,(top+bottom)/2};
                 }
                 if(color==2&&right<w*.9&&aspect>2&&aspect<3&&
-                    matches(pixels,w,left,top,width,height,"CDDDDDDDCCCDDDCCDDDDDDDDDDDDDDDDDDDDDDDDBDDDCDDDCDDDCCCCDDDDDDDDDDDDDDDDDDDCDDDDDCDDCCCCCDDCDDDDDDDCCCCCCCCDCCCCCDDIHIDDECDDGGGHFGHEGDGHDGDHDFDDGGDEGGKDDDDFJGDDEDDDNJLFOFOFJDCGDNDFLEODJNDMNDEDDDDIDJDDEDDDMMLIOMNLJIDGKHEJFMKDIOIEMCDDDDDDDDCDEDCCCCDDCDDDDDDDDCDEDDDDGDDDDCKDDCDDDDCCDCCCDDDDDDDCCCDDDDDCDCDDCDDDDDDDDDDDDDCDDCDDDDDDIDDDDDDDDDDDDDDDDDDCCDDDDDDDDDDDCDDDDDDIIOFNCDDCCDDDDDDDDDDDDDDDDDDDDDDDCDDDEIIGMEPOEDDCCDDDDDDDDDDDDDDDDDDDDDDCCDDDDDDMDPPDLDDDDDDDDDDDDDDDDDDDDDDDDDDDCDDDDDDDMEDJDDDDDDDDDDDDDDDDDDDDDDDDDDDDCDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDCDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDCEDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"))result=true;
+                    resultLabel(pixels,w,left,top,width,height,"CDDDDDDDCCCDDDCCDDDDDDDDDDDDDDDDDDDDDDDDBDDDCDDDCDDDCCCCDDDDDDDDDDDDDDDDDDDCDDDDDCDDCCCCCDDCDDDDDDDCCCCCCCCDCCCCCDDIHIDDECDDGGGHFGHEGDGHDGDHDFDDGGDEGGKDDDDFJGDDEDDDNJLFOFOFJDCGDNDFLEODJNDMNDEDDDDIDJDDEDDDMMLIOMNLJIDGKHEJFMKDIOIEMCDDDDDDDDCDEDCCCCDDCDDDDDDDDCDEDDDDGDDDDCKDDCDDDDCCDCCCDDDDDDDCCCDDDDDCDCDDCDDDDDDDDDDDDDCDDCDDDDDDIDDDDDDDDDDDDDDDDDDCCDDDDDDDDDDDCDDDDDDIIOFNCDDCCDDDDDDDDDDDDDDDDDDDDDDDCDDDEIIGMEPOEDDCCDDDDDDDDDDDDDDDDDDDDDDCCDDDDDDMDPPDLDDDDDDDDDDDDDDDDDDDDDDDDDDDCDDDDDDDMEDJDDDDDDDDDDDDDDDDDDDDDDDDDDDDCDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDCDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDCEDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"))result=true;
             }
             return result?button:null;
         }
