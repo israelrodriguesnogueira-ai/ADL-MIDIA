@@ -435,7 +435,9 @@ public final class MainActivity extends Activity {
         lastHeat=level;
         if(ThermalPolicy.pause(level)){
             if(hot)return;
-            hot=true;paused=true;
+            // Heat blocks work independently of user pause. Never replay an uncertain order.
+            hot=true;
+            if(awaitingIQ)paused=true;
             if(showing)toggleJournal();
             stop("Calor elevado · leitura suspensa. Aguarde o Galaxy esfriar.");
             record(clock(System.currentTimeMillis())+" · Pausa térmica · nível Android "+level);
@@ -446,7 +448,13 @@ public final class MainActivity extends Activity {
                 web.setVisibility(View.VISIBLE);web.resumeTimers();web.onResume();
                 if(web.getUrl()==null)web.loadUrl(ROOM);
             }
-            info.setText("Temperatura reduziu. Toque em Retomar para uma nova leitura.");
+            if(paused){
+                info.setText("Temperatura reduziu. Confira a IQ antes de retomar.");
+            }else{
+                count=0;
+                info.setText("Temperatura reduziu. Reiniciando as três leituras.");
+                schedule(2500);
+            }
         }else if(changed&&foreground&&level==PowerManager.THERMAL_STATUS_MODERATE){
             Toast.makeText(this,"Calor moderado · capturas intermediárias a cada 8 s",Toast.LENGTH_SHORT).show();
         }

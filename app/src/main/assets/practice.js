@@ -133,13 +133,21 @@
    if(!pair||!stake||!/[1-9]/.test(stake))return local('Confira os campos na IQ');
    if(/(ONE CLICK|1 CLICK|UM CLIQUE|1 CLIQUE|UN CLIC|1 CLIC|UN CLICK|EIN KLICK|ОДИН КЛИК|TEK TIK|SATU KLIK|نقرة واحدة|一键交易|ワンクリック)/.test([norm(document.body.innerText),...buttons.map(b=>norm(b.getAttribute('aria-label')))].join(' ').replace(/[-‑–]/g,' ')))return local('Modo de envio ambíguo');
    const matches=buttons.filter(b=>{
-     if(!b.matches('button[type="button"][aria-haspopup="dialog"]')||b.form||!enabled(b)||
+     if(!b.matches('button:not([type]),button[type="button"],[role=button]:not(button)')||b.form||!enabled(b)||
        b.closest('form,a,[role=link]')||b.hasAttribute('formaction')||b.hasAttribute('commandfor'))return false;
+     const id=b.getAttribute('aria-controls')||b.getAttribute('popovertarget');
+     const dialog=id&&document.getElementById(id);
+     const linked=dialog&&dialog.matches('dialog:not([open]),[role=dialog][hidden]')&&!visible(dialog);
+     if(!linked&&!b.matches('[aria-haspopup="dialog"]'))return false;
      const name=clean(b.innerText);
      const descriptions=[b.getAttribute('aria-label'),b.title].map(norm).filter(Boolean);
      return locales.some(row=>row[index].some(alias=>{
         const preview=row[2].map(t=>t.replace('#',alias));
         if(descriptions.some(t=>!preview.includes(t)&&t!==alias))return false;
+        if(linked&&name===alias){
+          const choices=all(controls,dialog).map(label);
+          if(choices.some(x=>row[3].includes(x))&&choices.some(x=>row[4].includes(x)))return true;
+        }
         return preview.includes(name)||((name===alias||!name)&&descriptions.some(t=>preview.includes(t)));
      }));
    });

@@ -109,6 +109,22 @@ const fn=fs.readFileSync('app/src/main/assets/practice.js','utf8').trim();
      await page.evaluate(()=>document.querySelector('dialog').remove());
    }
  }
+ for(const dir of [1,-1]){
+   await page.reload();
+   await page.evaluate(dir=>{
+     const b=document.querySelectorAll('section button')[dir===1?0:1];
+     b.setAttribute('aria-controls','review');
+     const d=document.createElement('dialog');d.id='review';
+     d.innerHTML=b.textContent+'<button>Confirmar</button>';
+     document.body.appendChild(d);b.onclick=()=>d.showModal();
+   },dir);
+   assert(!(await run('review','',dir)).ok);
+   await page.evaluate(()=>document.querySelector('dialog').insertAdjacentHTML('beforeend','<button>Cancelar</button>'));
+   assert((await run('review','',dir)).ok);
+   assert((await run('inspect','',dir)).ok);
+   assert.equal(await page.title(),'');
+ }
+ await page.reload();
  console.log('12 idiomas OK, controles deslocados sem relogio');
  console.log('Revisao: janela nas duas direcoes, sem confirmar, sem envio direto OK');
  await page.reload();
