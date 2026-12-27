@@ -111,18 +111,15 @@ public final class MainActivity extends Activity {
                     record(last.report());info.setText(title+" · Prévia local\n"+fields+"\nSem clique · "+answer.optString("reason","Confira na IQ"));
                     return;
                 }
-                // Pause visual measurement while the platform may be obscuring the chart.
-                main.removeCallbacks(tick);
-                pending="";running=false;paused=true;
-                read.setText("Retomar");
+                previewRequested=true;
                 last.delivery="Prévia solicitada · "+fields;
                 last.review="Confira a janela da IQ. Sem confirmação pelo AION.";
                 record(last.report());
                 info.setText(title+"\n"+fields+"\nConfira a janela da IQ antes de agir.");
                 main.postDelayed(()->{
-                    if(token!=generation||!foreground||!paused||!hasWindowFocus()||!inRoom())return;
+                    if(token!=generation||!foreground||!running||paused||!hasWindowFocus()||!inRoom())return;
                     web.evaluateJavascript(practice+"('inspect','',"+forecast+",0)",reply->{
-                        if(token!=generation||!foreground||!paused)return;
+                        if(token!=generation||!foreground||!running||paused)return;
                         boolean shown=false;
                         try{shown=new org.json.JSONObject(reply).optBoolean("ok");}
                         catch(org.json.JSONException|NullPointerException ignored){}
@@ -251,6 +248,7 @@ public final class MainActivity extends Activity {
     private double[] features;
     private int forecast,alt,minutes;
     private long due;
+    private boolean previewRequested;
     private String pending="",history="";
     private boolean showing;
     private TextView journal;
@@ -507,7 +505,7 @@ public final class MainActivity extends Activity {
             resetArea();schedule(1800);return;
         }
         long captured=SystemClock.elapsedRealtime();
-        if(!pending.isEmpty()&&captured<due){main.postDelayed(tick,due-captured);return;}
+
         int token=generation,selectedMode=mode;
         boolean manual=roi!=null;
         // Request the selected pixels directly, before scaling. No second capture.
@@ -520,7 +518,7 @@ public final class MainActivity extends Activity {
         try{
             PixelCopy.request(getWindow(),r,image,status->{
                 if(!running||token!=generation){image.recycle();return;}
-                if(status!=PixelCopy.SUCCESS){image.recycle();if(interim(captured))nextFrame();else retry("Falha de captura Android ("+status+").");return;}
+                if(status!=PixelCopy.SUCCESS){image.recycle();if(!pending.isEmpty()&&captured<due){scheduleFollowUp();return;}if(interim(captured))nextFrame();else retry("Falha de captura Android ("+status+").");return;}
                 analyze.execute(()->{
                     int[] pixels=new int[w*h];
                     image.getPixels(pixels,0,w,0,0,w,h);image.recycle();
@@ -550,18 +548,30 @@ public final class MainActivity extends Activity {
         stop(reason+" Nova tentativa em "+seconds+" s.");
         schedule(seconds*1000L);
     }
+    private void scheduleFollowUp(){
+        long remaining=due-SystemClock.elapsedRealtime();
+        main.postDelayed(tick,ThermalPolicy.delay(power.getCurrentThermalStatus(),remaining));
+    }
     private void accept(Reader.Sample s,long captured){
         checkHeat(power.getCurrentThermalStatus());
         if(!running)return;
         if(!hasWindowFocus()||!inRoom()){stop("Aguardando a sala.");schedule(2500);return;}
         if(!pending.isEmpty()){
             Lab.Match match=Lab.align(samples[2],s);
+            if(captured<due){
+                String progress=match==null?"Quadro sem referência comparável":
+                    "Deslocamento visual "+Math.round(match.delta)+" px";
+                info.setText("3/3 · "+Lab.direction(forecast)+" · conferência visual em "+
+                    ((due-captured+999)/1000)+" s\n"+progress+"\n"+last.delivery);
+                scheduleFollowUp();return;
+            }
             int actual=Lab.outcome(match,captured-due);
             String outcome=model.settle(features,forecast,alt,actual);
             String detail=captured-due>2000?"captura atrasada":match==null?"histórico incompatível ou repetido":
                 "Δ visual "+Math.round(match.delta)+" px"+(actual==0?" · abaixo da margem":"");
             String row=pending;pending="";last.review="Visual · "+outcome+" · "+detail;
             record(row+"\n"+clock(System.currentTimeMillis())+" · "+detail+" · "+outcome);
+            if(previewRequested)paused=true;
             stop("Virtual · "+outcome+" · "+detail+"\n"+model.summary());schedule(15000);return;
         }
         if(Lab.expired(SystemClock.elapsedRealtime()-roundStart)){expireRound();return;}
@@ -610,6 +620,7 @@ public final class MainActivity extends Activity {
         if(armed){demoSignal(now);return;}
         disarm();
         long duration=minutes*60000L;
+        previewRequested=false;
         due=SystemClock.elapsedRealtime()+duration;
         pending=clock(now)+" → "+clock(now+duration)+" · "+(s.line?"linha":"velas")+
             " · v"+model.version+" "+Lab.direction(forecast)+" · "+model.stage()+
@@ -619,7 +630,7 @@ public final class MainActivity extends Activity {
         if(!save()){stop("Falha ao registrar. Leitura pausada.");return;}
         info.setTextColor(MINT);
         info.setText("VIRTUAL · 3/3 · hipótese de "+Lab.direction(forecast)+" · "+minutes+" min\nConferência "+clock(now+duration)+" · "+model.stage()+"\nSem clique · "+noClick);
-        main.postDelayed(tick,Math.max(1,due-SystemClock.elapsedRealtime()));
+        scheduleFollowUp();
         // Account metadata cannot veto review. Respect explicit cancellation and user interaction.
         if(!"Ativação cancelada".equals(noClick)&&!"Interação na IQ".equals(noClick))reviewIQ(now);
     }
