@@ -469,7 +469,124 @@ public final class MainActivity extends Activity {
         stop(reason);schedule(4000);
     }
     private final Runnable deadlineTask=this::expireRound;
+    static final class ClosedOption {
+        // Match the two labels from the Galaxy layout, independent of the P/L amount.
+        static int kind(int c){
+            int r=c>>16&255,g=c>>8&255,b=c&255;
+            if(r>185&&g>75&&g<155&&r>g+75&&b<65)return 1;
+            if((r>120&&r>g+52&&r>b+50&&g<125)||(g>105&&g>r+40&&g>b+15))return 2;
+            return 0;
+        }
+        static boolean matches(int[] pixels,int w,int left,int top,int width,int height,String pattern){
+            double sum=0,squares=0,dot=0,ref=0,refSquares=0;
+            int n=pattern.length();
+            for(int i=0;i<n;i++){
+                int x=left+((i%40)*2+1)*width/80;
+                int y=top+((i/40)*2+1)*height/(2*(n/40));
+                int c=pixels[y*w+x];
+                int value=Math.min(c&255,Math.min(c>>8&255,c>>16&255));
+                int target=pattern.charAt(i)-'A';
+                sum+=value;squares+=value*value;dot+=value*target;
+                ref+=target;refSquares+=target*target;
+            }
+            double score=(dot-sum*ref/n)/Math.sqrt((squares-sum*sum/n)*(refSquares-ref*ref/n));
+            return score>0.56;
+        }
+        static int[] find(int[] pixels,int w,int h){
+            boolean result=false;
+            int[] button=null;
+            boolean[] seen=new boolean[pixels.length];
+            int[] queue=new int[pixels.length];
+            for(int i=w*(h/6);i<pixels.length;i++){
+                int color=kind(pixels[i]);
+                if(color==0||seen[i])continue;
+                int left=w,right=0,top=h,bottom=0,size=1;
+                queue[0]=i;seen[i]=true;
+                for(int j=0;j<size;j++){
+                    int p=queue[j],x=p%w,y=p/w;
+                    left=Math.min(left,x);right=Math.max(right,x);
+                    top=Math.min(top,y);bottom=Math.max(bottom,y);
+                    for(int k=0;k<4;k++){
+                        int next=p+(k==0?-1:k==1?1:k==2?-w:w);
+                        if(next<0||next>=pixels.length||seen[next]||Math.abs(next%w-x)>1||kind(pixels[next])!=color)continue;
+                        seen[next]=true;queue[size++]=next;
+                    }
+                }
+                int width=right-left+1,height=bottom-top+1;
+                if(width<40||height<14||size<width*height*.65)continue;
+                double aspect=(double)width/height;
+                if(color==1&&left>w*.72&&aspect>2.35&&aspect<3.15&&
+                    matches(pixels,w,left,top,width,height,"DCBBBBBCCBBBBBBBCBCCBBBBBBBBBBBBBBBBBBCDBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABCABDFAEAEAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAEODEIFGMBKAMDAAAAAAAAAAAAAAAAAAAAAAAAAAAEJFFFCKLEGAGGAAAAAAAAAAAAAAAAAAAAAAAAAAAEFLEIFGDMBELMAAAAAAAAAAAAAAAAAAAAAABMAAABCBADFAAFADAEAAAAAAAAAAAAAAAAAABAAAHPICAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAENDBAAAAAAAAAAABCAAAAAAAAAAAAAAAAAAABAAAAKAAAAHICKIAHJBBKACKFAAAAAAAAAAAAAAABAAAAAAAAEFEEHFGGBECNBKCKBAAAAAAAAAAAAAAAAAAAAAAAEDCELIEFABJIFLBIBAAAAAAAAAAAAAAAAAAAAAAACJIDGABJHEMIIIFLBAAAAAAAAAAAAAAAAAAAAAAAABCAAAADKABACACCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAABDCBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBD")){
+                    if(button!=null)return null;
+                    button=new int[]{(left+right)/2,(top+bottom)/2};
+                }
+                if(color==2&&right<w*.9&&aspect>2&&aspect<3&&
+                    matches(pixels,w,left,top,width,height,"CDDDDDDDCCCDDDCCDDDDDDDDDDDDDDDDDDDDDDDDBDDDCDDDCDDDCCCCDDDDDDDDDDDDDDDDDDDCDDDDDCDDCCCCCDDCDDDDDDDCCCCCCCCDCCCCCDDIHIDDECDDGGGHFGHEGDGHDGDHDFDDGGDEGGKDDDDFJGDDEDDDNJLFOFOFJDCGDNDFLEODJNDMNDEDDDDIDJDDEDDDMMLIOMNLJIDGKHEJFMKDIOIEMCDDDDDDDDCDEDCCCCDDCDDDDDDDDCDEDDDDGDDDDCKDDCDDDDCCDCCCDDDDDDDCCCDDDDDCDCDDCDDDDDDDDDDDDDCDDCDDDDDDIDDDDDDDDDDDDDDDDDDCCDDDDDDDDDDDCDDDDDDIIOFNCDDCCDDDDDDDDDDDDDDDDDDDDDDDCDDDEIIGMEPOEDDCCDDDDDDDDDDDDDDDDDDDDDDCCDDDDDDMDPPDLDDDDDDDDDDDDDDDDDDDDDDDDDDDCDDDDDDDMEDJDDDDDDDDDDDDDDDDDDDDDDDDDDDDCDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDCDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDCEDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"))result=true;
+            }
+            return result?button:null;
+        }
+    }
+
     private boolean rearmPending;
+    private boolean confirmingTurn;
+    private boolean closedFrame(int[] button,int width,int height,int touches,long captured){
+        if(button==null||paused||showing||!foreground||!inRoom()||!hasWindowFocus()
+            ||!web.isShown()||touches!=iqTouches||SystemClock.elapsedRealtime()-captured>900)return false;
+        if(!pending.isEmpty()){
+            last.review="Resultado visível na IQ · medição encerrada";
+            String row=pending;
+            pending="";
+            record(row+" · "+last.review);
+        }
+        due=0;
+        rearmPending=true;
+        stop("Resultado visível · aguardando nova opção");
+        if(!rearmClickSent&&!paused){
+            rearmClickSent=true;
+            pressIqSurface(button[0]*web.getWidth()/(float)width,button[1]*web.getHeight()/(float)height);
+            record(clock(System.currentTimeMillis())+" · Nova opção · toque solicitado");
+        }
+        schedule(1500);
+        return true;
+    }
+    private void verifyControls(){
+        int width=web.getWidth(),height=web.getHeight();
+        int w=Math.min(900,width),h=Math.max(1,height*w/width);
+        int[] xy=new int[2];
+        web.getLocationInWindow(xy);
+        Rect bounds=new Rect(xy[0],xy[1],xy[0]+width,xy[1]+height);
+        Bitmap image=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+        int token=generation,touches=iqTouches;
+        long captured=SystemClock.elapsedRealtime();
+        try{
+            PixelCopy.request(getWindow(),bounds,image,status->{
+                if(status!=PixelCopy.SUCCESS||token!=generation){
+                    image.recycle();
+                    if(token==generation)schedule(1800);
+                    return;
+                }
+                int[] pixels=new int[w*h];
+                image.getPixels(pixels,0,w,0,0,w,h);
+                image.recycle();
+                analyze.execute(()->{
+                    int[] next=ClosedOption.find(pixels,w,h);
+                    int[] controls=SurfaceMap.locate(pixels,w,h);
+                    main.post(()->{
+                        if(token!=generation||paused||!foreground||!rearmPending||running)return;
+                        if(width!=web.getWidth()||height!=web.getHeight()||touches!=iqTouches){
+                            schedule(1800);return;
+                        }
+                        if(closedFrame(next,w,h,touches,captured))return;
+                        if(controls!=null){
+                            rearmPending=false;
+                            rearmClickSent=false;
+                            schedule(1200);
+                        }else schedule(1800);
+                    });
+                });
+            },main);
+        }catch(IllegalArgumentException e){image.recycle();schedule(1800);}
+    }
     private boolean rearmClickSent;
     private boolean rearmChecking;
     private void checkNewOption(){
@@ -490,7 +607,7 @@ public final class MainActivity extends Activity {
                 return;
             }
             info.setText("Aguardando a IQ liberar a próxima opção.");
-            schedule(1800);
+            verifyControls();
         });
     }
     private void startRead(){
@@ -510,7 +627,7 @@ public final class MainActivity extends Activity {
             checkNewOption();
             return;
         }
-        warmCapture=lastHeat>=1;live=new LiveTrack();count=0;noClick="Modo de leitura";retries.reset();generation++;running=true;
+        confirmingTurn=false;warmCapture=lastHeat>=1;live=new LiveTrack();count=0;noClick="Modo de leitura";retries.reset();generation++;running=true;
         moved=false;scene="Lendo controles";visual="Aguardando captura";
         roundStart=SystemClock.elapsedRealtime();
         main.removeCallbacks(deadlineTask);main.postDelayed(deadlineTask,Lab.ROUND_MS);
@@ -528,7 +645,7 @@ public final class MainActivity extends Activity {
         }
         long captured=SystemClock.elapsedRealtime();
 
-        int token=generation,selectedMode=mode;
+        int token=generation,selectedMode=mode,touches=iqTouches;
         boolean manual=roi!=null;
         // Request the selected pixels directly, before scaling. No second capture.
         Rect r=manual?new Rect(roi):new Rect(0,0,web.getWidth(),web.getHeight());
@@ -544,10 +661,13 @@ public final class MainActivity extends Activity {
                 analyze.execute(()->{
                     int[] pixels=new int[w*h];
                     image.getPixels(pixels,0,w,0,0,w,h);image.recycle();
+                    int[] closed=manual?null:ClosedOption.find(pixels,w,h);
                     int[] pair=inspect&&!manual?SurfaceMap.locate(pixels,w,h):null;
                     Reader.Sample sample=Reader.find(pixels,w,h,selectedMode,manual);
                     main.post(()->{
                         if(token!=generation||!running)return;
+                        if(!manual&&r.width()==web.getWidth()&&r.height()==web.getHeight()
+                            &&closedFrame(closed,w,h,touches,captured))return;
                         captureInfo=(manual?"Área ":"Tela ")+w+"×"+h+" · "+
                             (sample==null?"sem traçado":(sample.line?"Linha":"Velas")+" · "+sample.n+" pontos");
                         if(inspect){
@@ -621,8 +741,10 @@ public final class MainActivity extends Activity {
         }
         live.add(s);retries.reset();samples[count++]=s;
         if(count<3){
-            info.setText("Leitura "+count+"/3 · "+(s.line?"Linha":"Velas")+" · próxima em 8 s");
-            checkpoint=captured+Lab.SAMPLE_MS;nextFrame();return;
+            boolean aligned=count==2&&live.matched>=2&&live.turns==0&&live.sign*s.recent>0;
+            long interval=aligned?Lab.SAMPLE_MS/2:Lab.SAMPLE_MS;
+            info.setText("Leitura "+count+"/3 · "+(s.line?"Linha":"Velas")+" · próxima em "+interval/1000+" s");
+            checkpoint=captured+interval;nextFrame();return;
         }
         main.removeCallbacks(deadlineTask);
         Lab.Match ab=Lab.align(samples[0],samples[1]),bc=Lab.align(samples[1],samples[2]);
@@ -640,6 +762,22 @@ public final class MainActivity extends Activity {
             String msg="3/3 · Velas alinhadas · variação dentro do ruído · sem envio";
             model.skipped++;record(clock(now)+" · "+elapsedLabel()+" · "+msg+" · "+Lab.audit(Lab.Model.score(model.active,features)));
             stop(msg);schedule(4000);return;
+        }
+        boolean extreme=forecast*features[3]>.78;
+        boolean reversing=Lab.motion(bc)&&bc.delta*forecast<0;
+        boolean fading=extreme&&(!Lab.motion(bc)||Math.abs(bc.delta)<Math.abs(ab.delta)*.5);
+        if(forecast!=0&&(reversing||fading)){
+            if(!confirmingTurn&&SystemClock.elapsedRealtime()-roundStart+4000<Lab.ROUND_MS){
+                confirmingTurn=true;
+                samples[0]=samples[1];samples[1]=samples[2];count=2;
+                checkpoint=captured+4000;
+                main.postDelayed(deadlineTask,Lab.ROUND_MS-(SystemClock.elapsedRealtime()-roundStart));
+                info.setText("Movimento perdeu força · reconferindo em 4 s");
+                nextFrame();return;
+            }
+            model.skipped++;
+            record(clock(now)+" · Mudança de direção ou perda de força no extremo");
+            stop("Movimento sem confirmação · nova leitura");schedule(4000);return;
         }
         if(forecast==0){
             model.skipped++;
