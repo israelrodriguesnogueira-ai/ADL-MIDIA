@@ -176,15 +176,16 @@
     !real.test(description)&&!e.matches('[aria-selected=false],[aria-pressed=false]');
  }));
  if(!selector)return fail('Tipo de conta ativa não identificável na página');
+ const practiceFailure=reason=>({ok:false,reason,practice:true});
  const actions=buttons.filter(b=>b.matches('button,[role=button]')&&enabled(b));
  const find=re=>unique(actions.filter(b=>re.test(label(b))));
  if(command==='history'){
    const history=find(/^(HISTORICO DE TRADING|HISTORICO DE NEGOCIACOES|TRADING HISTORY)$/);
-   if(!history)return fail('Abra Histórico de trading na IQ');
+   if(!history)return practiceFailure('Abra Histórico de trading na IQ');
    history.click();return {ok:true};
  }
  const up=unique(actions.filter(b=>dirOf(b)===1)),down=unique(actions.filter(b=>dirOf(b)===-1));
- if(!up||!down)return fail('Botões Acima e Abaixo ausentes ou ambíguos');
+ if(!up||!down)return practiceFailure('Botões Acima e Abaixo ausentes ou ambíguos');
  let panel=up.parentElement;
  while(panel&&!panel.contains(down))panel=panel.parentElement;
  const values=(p,re)=>all('input',p).filter(visible).filter(e=>{
@@ -197,20 +198,20 @@
    invest=unique(values(panel,/^(INVEST|INVESTIMENTO|AMOUNT|VALOR|IMPORTE|INVERSION|MONTANT|IMPORTO|BETRAG|СУММА|TUTAR|JUMLAH|المبلغ|金额|金額)$/));
    if(invest)break;
  }
- if(!invest)return fail('Valor da entrada não identificável');
+ if(!invest)return practiceFailure('Valor da entrada não identificável');
  const value=norm(invest.value);
- if(!/^(?:(?:R?\$|USD|BRL|€)\s*)?\d{1,6}(?:[.,]\d{1,2})?$/.test(value)||!/[1-9]/.test(value))return fail('Confira o valor da entrada');
+ if(!/^(?:(?:R?\$|USD|BRL|€)\s*)?\d{1,6}(?:[.,]\d{1,2})?$/.test(value)||!/[1-9]/.test(value))return practiceFailure('Confira o valor da entrada');
  const active=current.name;
- if(!active)return fail('Ativo selecionado não identificável');
+ if(!active)return practiceFailure('Ativo selecionado não identificável');
  const kinds=current.kinds.length?current.kinds:modesOf(panel.innerText);
  const mode=unique(kinds.length?kinds:modesOf(text));
- if(mode!=='BINARY'&&mode!=='DIGITAL')return fail('Confira a modalidade Binária ou Digital do ativo selecionado');
+ if(mode!=='BINARY'&&mode!=='DIGITAL')return practiceFailure('Confira a modalidade Binária ou Digital do ativo selecionado');
  const key=[active,mode,value].join('|');
- if(command==='check')return {ok:true,key,summary:active+' · '+mode+' · '+value+' · prazo da IQ'};
- if(command!=='send'||(direction!==1&&direction!==-1)||expected!==key)return fail('Conta ou parâmetros mudaram');
+ if(command==='check')return {ok:true,practice:true,key,summary:active+' · '+mode+' · '+value+' · prazo da IQ'};
+ if(command!=='send'||(direction!==1&&direction!==-1)||expected!==key)return practiceFailure('Conta ou parâmetros mudaram');
  const target=direction===1?up:down;
  if(!visible(target)||!enabled(target)||!visible(selector)||!document.hasFocus()||Date.now()>deadline)
-    return fail('Controle indisponível ou sinal vencido');
+    return practiceFailure('Controle indisponível ou sinal vencido');
  target.click();
  return {ok:true,reason:'Clique solicitado. Aceite ainda não confirmado.'};
 })

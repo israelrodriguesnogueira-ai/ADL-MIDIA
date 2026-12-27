@@ -618,7 +618,35 @@ public final class MainActivity extends Activity {
         record(last.report());
         if(paused){stop("Falha ao registrar a projeção. Sem clique.");return;}
         if(armed){demoSignal(now);return;}
+        if("Ativação cancelada".equals(noClick)||"Interação na IQ".equals(noClick)){
+            followProjection(now);return;
+        }
+        final int round=generation,touches=iqTouches;
+        if(web.isShown()&&hasWindowFocus()&&!showing&&!web.hasFocus())web.requestFocus();
+        main.postDelayed(()->{
+            if(round==generation&&running&&count==3&&pending.isEmpty()&&!awaitingIQ){
+                stop("3/3 · Conta da IQ sem resposta. Nenhuma ordem confirmada.");
+                schedule(15000);
+            }
+        },2200);
+        callIQ("check",0,result->{
+            if(round!=generation||!running||paused||count!=3||showing||!foreground||!hasWindowFocus()||!inRoom())return;
+            if(touches!=iqTouches){noClick="Interação na IQ";followProjection(now);return;}
+            if(result.optBoolean("ok")&&!result.optString("key").isEmpty()){
+                key=result.optString("key");ticket=result.optString("summary");
+                armUntil=SystemClock.elapsedRealtime()+1800L;
+                demoSignal(now);return;
+            }
+            if(result.optBoolean("practice")){
+                stop("3/3 · Demo · sem ordem · "+result.optString("reason"));
+                schedule(15000);return;
+            }
+            followProjection(now);
+        });
+    }
+    private void followProjection(long now){
         disarm();
+        Reader.Sample s=samples[2];
         long duration=minutes*60000L;
         previewRequested=false;
         due=SystemClock.elapsedRealtime()+duration;
