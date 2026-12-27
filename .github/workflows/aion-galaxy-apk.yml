@@ -32,7 +32,7 @@ jobs:
         run: |
           set -euo pipefail
           tools="$ANDROID_HOME/build-tools/35.0.0"
-          for build in '106 2.0.6'; do
+          for build in '107 2.0.7'; do
             read -r code name <<< "$build"
             gradle :app:assembleRelease -PreleaseCode="$code" -PreleaseName="$name"
             cp app/build/outputs/apk/release/app-release-unsigned.apk "$code.apk"
@@ -40,12 +40,12 @@ jobs:
             "$tools/zipalign" -c 4 "$code.apk"
           done
           cp "$tools/lib/apksigner.jar" .
-          sha256sum 106.apk apksigner.jar
+          sha256sum 107.apk apksigner.jar
       - uses: actions/upload-artifact@v4
         with:
           name: unsigned-release
           path: |
-            106.apk
+            107.apk
             apksigner.jar
           if-no-files-found: error
           retention-days: 1

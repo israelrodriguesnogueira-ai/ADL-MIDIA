@@ -10,6 +10,7 @@ final class Reader {
         final int n;
         final double trend, recent, noise;
         final int fingerprint;
+        int tail=2;
         final int[] trace;
         Sample(boolean isLine, int[] y, int count) {
             line=isLine; n=count;
@@ -83,7 +84,7 @@ final class Reader {
     // Keep horizontal distance between candles. Missing columns must not shift all later samples.
     static Sample candles(int[] p,int w,int h){
         int[] center=new int[w]; Arrays.fill(center,-1);
-        int gap=Math.max(15,w/36),first=-1,last=-1,start=0,stop=-1,weight=0,best=0;
+        int gap=Math.max(16,w/28),first=-1,last=-1,start=0,stop=-1,weight=0,best=0;
         for(int x=0;x<w;x++){
             int top=h,end=-1;
             for(int y=0;y<h;y++){
@@ -93,7 +94,8 @@ final class Reader {
                 }
             }
             if(end-top<2||end-top>h*.45)continue;
-            if(first<0||x-last>gap){first=x;weight=0;}
+            // A toolbar stripe and a plot can overlap in x while being far apart in y.
+            if(first<0||x-last>gap||Math.abs((top+end)/2-center[last])>Math.max(24,h*.32)){first=x;weight=0;}
             center[x]=(top+end)/2;last=x;weight++;
             if(weight>best){best=weight;start=first;stop=x;}
         }
@@ -102,10 +104,10 @@ final class Reader {
         for(int i=start;i<=stop;){
             if(center[i]<0){i++;continue;}
             int j=i;while(j<=stop&&center[j]>=0)j++;
-            if(j-i>=2)groups++;
+            if(j-i>=1)groups++;
             i=j;
         }
-        if(groups<10)return null;
+        if(groups<10||(best<groups*1.25&&groups<20))return null;
         // Median filter then interpolate only within the continuous run.
         int[] smooth=center.clone();
         for(int i=start+1;i<stop;i++){
@@ -120,7 +122,9 @@ final class Reader {
         }
         for(int i=stop;i>=start;i-=4)y[n++]=smooth[i];
         for(int i=0;i<n/2;i++){int t=y[i];y[i]=y[n-1-i];y[n-1-i]=t;}
-        return new Sample(false,y,n);
+        Sample result=new Sample(false,y,n);
+        result.tail=Math.max(2,Math.min(14,(stop-start+4*groups-1)/(4*groups)));
+        return result;
     }
     static Sample analyze(int[] pixels,int w,int h,int mode){
         Sample s=mode==2?null:line(pixels,w,h);
@@ -139,7 +143,27 @@ final class Reader {
         if(manual)return analyze(frame,w,h,mode);
         if(w<180||h<90)return null;
         // Find a continuous plot across the whole room before trying the compact layout.
+        // Retry on the plot interior when headers or edge controls distort the trace.
         Sample wide=analyze(frame,w,h,mode);
+        if(mode!=1 && (wide==null || !wide.line || wide.n*4<w*.30)){
+            int left=w*12/100,top=h*19/100,right=w*82/100,bottom=h*87/100;
+            boolean edge=wide==null||wide.line;
+            if(!edge)for(int i=0;i<wide.n;i++){
+                int v=wide.trace[i];
+                if(v<top||v>bottom||(i>0&&Math.abs(v-wide.trace[i-1])>h*.10)){edge=true;break;}
+            }
+            if(edge){
+                int width2=right-left;
+                int[] interior=new int[width2*(bottom-top)];
+                for(int j=top;j<bottom;j++)System.arraycopy(frame,j*w+left,interior,(j-top)*width2,width2);
+                Sample inner=candles(interior,width2,bottom-top);
+                if(inner!=null && inner.n>=16 && inner.noise<h*.12){
+                    for(int i=0;i<inner.n;i++)inner.trace[i]+=top;
+                    Sample adjusted=new Sample(false,inner.trace,inner.n);
+                    adjusted.tail=inner.tail;return adjusted;
+                }
+            }
+        }
         if(wide!=null&&wide.line&&wide.n*4>=w*.30)return wide;
         if(wide!=null&&!wide.line&&wide.n>=12&&wide.noise<h*.18)return wide;
         int x=w*14/100,y=h*19/100,cw=w*64/100,ch=h*70/100;
@@ -148,6 +172,21 @@ final class Reader {
         Sample s=analyze(plot,cw,ch,mode);
         if(s!=null&&s.line&&s.n*4<cw*.40)return null;
         return s;
+    }
+    // Compare within each frame so a zoom change cannot create artificial price movement.
+    static int shape(Sample s){
+        if(s==null||s.line||s.n<12)return 0;
+        int k=Math.max(2,s.n/6);
+        double first=Sample.mean(s.trace,0,k),last=Sample.mean(s.trace,s.n-k,s.n);
+        double prior=Sample.mean(s.trace,s.n-2*k,s.n-k);
+        double tolerance=Math.max(2,1.5*s.noise);
+        if(Math.abs(first-last)<=tolerance||Math.signum(first-last)*(prior-last)<-tolerance)return 0;
+        return first>last?1:-1;
+    }
+    static String context(Sample a,Sample b,Sample c){
+        int d=shape(c);
+        if(d==0||shape(a)!=d||shape(b)!=d)return "Oscilação ou mudança de direção";
+        return d>0?"Alta observada nas 3 leituras":"Queda observada nas 3 leituras";
     }
     static String describe(Sample a,Sample b,Sample c){
         double d=Math.signum(c.trend);
@@ -178,7 +217,7 @@ final class Lab {
         Match best=new Match();
         double[] loss=new double[a.n+b.n+1];Arrays.fill(loss,Double.POSITIVE_INFINITY);
         for(int k=3-b.n;k<a.n;k++){
-            int lo=Math.max(0,-k),hi=Math.min(b.n-2,a.n-2-k),n=hi-lo;
+            int lo=Math.max(0,-k),hi=Math.min(b.n-b.tail,a.n-a.tail-k),n=hi-lo;
             if(n<required||b.n-a.n+k< -1)continue;
             double sx=0,sy=0,xx=0,xy=0,yy=0;
             for(int i=lo;i<hi;i++){

@@ -1,9 +1,11 @@
 (function checkPractice(command, expected, direction, deadline){
  'use strict';
  const fail=reason=>({ok:false,reason});
- if(window.top!==window || location.origin!=='https://iqoption.com' ||
-    !/^\/traderoom\/?$/.test(location.pathname)||document.hidden||!document.hasFocus())
-    return fail('Sala oficial fora de foco');
+ if(window.top!==window)return fail('Sala em quadro secundário');
+ if(location.origin!=='https://iqoption.com')return fail('Domínio da sala diferente');
+ if(!/^\/traderoom\/?$/.test(location.pathname))return fail('Caminho da sala diferente');
+ if(document.hidden)return fail('Página oculta');
+ if(!document.hasFocus())return fail('Página visível sem foco no navegador');
  const norm=t=>(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim().toUpperCase();
  const label=e=>norm(e.innerText||e.getAttribute('aria-label')||e.title);
  function visible(e){

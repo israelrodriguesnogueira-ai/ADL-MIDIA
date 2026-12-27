@@ -92,7 +92,28 @@ public class Check {
   else ok(normal!=null&&side!=null&&normal.line==(mode==1)&&normal.fingerprint==side.fingerprint);
   return Reader.analyze(rgb,w,h,0);
  }
+ static Reader.Sample scaled(int gap,int sign,int step){
+  int w=900,h=350,n=500/gap;
+  int[] p=new int[w*h];
+  for(int j=0;j<n;j++){
+   int center=175-sign*((j*120/n)-60+(int)(10*Math.sin(12.*j/n))+(j==n-1?step*6:0));
+   for(int x=110+j*gap;x<110+j*gap+Math.max(1,gap*2/3);x++)
+    for(int y=center-5;y<=center+5;y++)p[y*w+x]=j%2==0?0xff2bd475:0xffe83849;
+  }
+  return Reader.find(p,w,h,2,false);
+ }
  public static void main(String[] a)throws Exception{
+  for(int d:new int[]{-1,1}){
+   for(int gap=2;gap<=36;gap++){
+    Reader.Sample x=scaled(gap,d,0),y=scaled(gap,d,1),z=scaled(gap,d,2);
+    if(Reader.shape(x)!=d||Reader.shape(y)!=d||Reader.shape(z)!=d)throw new AssertionError("spacing "+gap);
+    double[] f=Lab.features(x,y,z);
+    if(f==null||new Lab.Model().predict(f)!=d)throw new AssertionError("projection "+gap);
+   }
+   ok(Reader.context(scaled(3,d,0),scaled(12,d,1),scaled(32,d,2)).contains("3 leituras"));
+   ok(Reader.context(scaled(3,d,0),scaled(12,d,1),scaled(32,-d,2)).startsWith("Oscila"));
+  }
+  System.out.println("70 sequences, both directions and zoom transitions OK");
   int[] scene=new int[600*300];
   ok(SurfaceMap.locate(scene,600,300)==null);
   int[] prev=null;

@@ -174,7 +174,7 @@ public final class MainActivity extends Activity {
         if(showing)display();
         callIQ("scene",0,r->{
             if(request!=sceneRequest)return;
-            scene=r.optString("summary","Controles indisponíveis");
+            scene=r.optString("summary",r.optString("reason","Controles indisponíveis"));
             org.json.JSONArray up=r.optJSONArray("up"),down=r.optJSONArray("down");
             if(pair!=null&&up!=null&&down!=null){
                 boolean match=Math.abs(up.optInt(0)-pair[0])<=5&&Math.abs(up.optInt(1)-pair[1])<=5&&
@@ -577,6 +577,7 @@ public final class MainActivity extends Activity {
         if(features==null){
             String pair=ab==null?(bc==null?"1–2 e 2–3":"1–2"):"2–3";
             String msg="3/3 · Falha de alinhamento "+pair+" · pontos "+samples[0].n+"/"+samples[1].n+"/"+samples[2].n;
+            if(!s.line)msg=Reader.context(samples[0],samples[1],samples[2])+" · sem projeção\n"+msg;
             incomplete++;record(clock(now)+" · "+elapsedLabel()+" · "+msg);
             stop(msg+" · Nova rodada em 4 s.");schedule(4000);return;
         }
