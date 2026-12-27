@@ -158,8 +158,35 @@
         return preview.includes(name)||((name===alias||!name)&&descriptions.some(t=>preview.includes(t)));
      }));
    });
-   const b=unique(matches);
-   if(!b||Date.now()>deadline||!document.hasFocus())return local('Botão da direção indisponível, ambíguo ou fora do prazo');
+   if(matches.length>1)return local('Mais de um botão para a direção escolhida');
+   const mobileAction=(element,side)=>{
+     if(!visible(element)||!enabled(element)||getComputedStyle(element).cursor!=='pointer')return false;
+     if(element.closest('form,a,[role=link],[inert],[aria-disabled=true]')||
+        element.hasAttribute('formaction')||element.hasAttribute('commandfor')||
+        element.matches('button[type=submit],button[type=reset]'))return false;
+     const directionLabels=bySide(side===1?0:1),oppositeLabels=bySide(side===1?1:0);
+     if(!directionLabels.includes(clean(element.innerText)))return false;
+     if([element.getAttribute('aria-label'),element.title].map(clean).some(value=>oppositeLabels.includes(value)))return false;
+     return true;
+   };
+   let b=unique(matches);
+   if(!b){
+     const surfaces=all('button,div,span,[role=button]');
+     const onSide=side=>surfaces.filter(e=>mobileAction(e,side))
+       .filter(e=>!e.parentElement?.closest('button,[role=button]'))
+       .filter((e,_,items)=>!items.some(parent=>parent!==e&&parent.contains(e)));
+     const up=onSide(1),down=onSide(-1);
+     if(up.length>1||down.length>1)return local('Mais de um par Acima/Abaixo na IQ');
+     if(up.length===1&&down.length===1){
+       const u=up[0].getBoundingClientRect(),d=down[0].getBoundingClientRect();
+       const near=Math.abs(u.x-d.x)<=Math.max(u.width,d.width)*1.5&&
+         Math.abs(u.y-d.y)<=Math.max(u.height,d.height)*2.5;
+       if(near&&u.width>=32&&d.width>=32&&u.height>=18&&d.height>=18)b=direction===1?up[0]:down[0];
+     }
+   }
+   if(!b)return local('Par Acima/Abaixo não identificado na tela da IQ');
+   if(Date.now()>deadline)return local('Prazo do primeiro toque encerrado');
+   if(!document.hasFocus())return local('IQ perdeu o foco antes do primeiro toque');
    b.click();
    return {ok:true,summary};
  }

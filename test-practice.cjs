@@ -20,6 +20,21 @@ const fn=fs.readFileSync('app/src/main/assets/practice.js','utf8').trim();
  assert.equal(await page.title(),'d');
  await page.evaluate(()=>document.title='');
  await page.evaluate(()=>{
+   document.querySelector('section').insertAdjacentHTML('beforeend',
+     '<div id="mobile" style="display:flex; flex-direction:column; width:90px; gap:4px">'+
+     '<div style="cursor:pointer;height:26px" onclick="document.title+=\'U\'"><span>ACIMA</span></div>'+
+     '<div style="cursor:pointer;height:26px" onclick="document.title+=\'D\'"><span>ABAIXO</span></div></div>');
+   document.querySelectorAll('section button').forEach(b=>b.hidden=true);
+ });
+ assert((await run('review','',1)).ok);
+ assert((await run('review','',-1)).ok);
+ assert.equal(await page.title(),'UD');
+ await page.evaluate(()=>{
+   document.title='';
+   document.querySelector('#mobile').remove();
+   document.querySelectorAll('section button').forEach(b=>b.hidden=false);
+ });
+ await page.evaluate(()=>{
    const buttons=document.querySelectorAll('section button');
    ['Acima','Abaixo'].forEach((d,i)=>{
       const b=buttons[i];
