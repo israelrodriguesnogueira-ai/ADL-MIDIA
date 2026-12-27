@@ -113,6 +113,21 @@ const fn=fs.readFileSync('app/src/main/assets/practice.js','utf8').trim();
  console.log('Revisao: janela nas duas direcoes, sem confirmar, sem envio direto OK');
  await page.reload();
  console.log(await page.locator('#acc').innerText());const check=await run('check');console.log(check.summary||check.reason);assert(check.ok);
+ const selectInstrument=label=>page.locator('[role=tab]').evaluate((el,text)=>el.innerText=text,label);
+ for(const name of ['Ouro','Ouro/Prata (OTC)','S&P 500']){
+   await selectInstrument(name+'\nDigital');
+   const digital=await run('check');
+   assert(digital.ok&&digital.summary.includes('DIGITAL'));
+   assert(!(await run('send',check.key)).ok);
+   assert((await run('send',digital.key)).ok);
+   assert.equal(await page.title(),'u');
+   await page.evaluate(()=>document.title='');
+   await selectInstrument(name+'\nBinária');
+   assert(!(await run('send',digital.key)).ok);
+   await selectInstrument(name+'\nCommodities');
+   assert(!(await run('check')).ok);
+ }
+ await selectInstrument('EUR/JPY (OTC)');
  for(const [sel,change] of [['#acc',"e.innerHTML='Conta real<br>$ 500'"],['#acc',"e.innerHTML='$ 500'"],['#value',"e.value='10'"],['[role=tab]',"e.innerText='USD/CAD'"],['section',"e.innerHTML+='<button>Acima</button>'"],['section',"e.hidden=true"],['section',"e.innerHTML+='<div>Saldo real</div>'"]]){
   await page.evaluate("(()=>{const e=document.querySelector('"+sel+"');"+change+"})()");
   const response=await run('send',check.key);

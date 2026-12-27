@@ -19,6 +19,25 @@
  }
  const all=(q,root=document)=>Array.from(root.querySelectorAll(q));
  const unique=a=>a.length===1?a[0]:null;
+ // Read the selected instrument once per invocation, including non-FX symbols.
+ const product=/\b(BINARIA|BINARY|BINAIRE|BINAR|BINARIO|BINER|DIGITAL|BLITZ|CFD|MARGEM|MARGIN|COMMODITIES|FOREX)\b/g;
+ const modesOf=t=>[...new Set((norm(t).match(product)||[]).map(x=>
+   /^(BINARIA|BINARY|BINAIRE|BINAR|BINARIO|BINER)$/.test(x)?'BINARY':x))];
+ function currentInstrument(){
+   const tabs=all('[role=tab][aria-selected=true],[aria-current=true],[role=tab][aria-current=page]').filter(visible);
+   const candidates=[];
+   for(const tab of tabs){
+     const raw=tab.innerText||tab.getAttribute('aria-label')||'';
+     const name=norm(raw.split('\n')[0]).replace(/\s*\/\s*/g,'/').replace(/\s+\(OTC\)$/,' (OTC)');
+     if(!/^[A-Z0-9][A-Z0-9 .&'()/+_-]{0,79}$/.test(name)||!/[A-Z]/.test(name)||/\.{3}/.test(name))continue;
+     if(/^(INICIO|HOME|HISTORICO|PORTFOLIO|OPCOES|OPTIONS|TRADING|CONTA|DEMO|REAL)$/.test(name)||modesOf(name).length)continue;
+     const kinds=modesOf(raw);
+     if(!kinds.length&&!/^[A-Z]{3}\/[A-Z]{3}(?: \(OTC\))?$/.test(name)&&!tab.matches('[role=tab]'))continue;
+     candidates.push({name,kinds});
+   }
+   return unique(candidates)||{name:'',kinds:[]};
+ }
+ const current=currentInstrument();
  const controls='button,[role=button],[role=switch],[role=combobox],[aria-haspopup]';
  const enabled=e=>!e.matches(':disabled,[aria-disabled=true]')&&getComputedStyle(e).pointerEvents!=='none';
  const buttons=all(controls).filter(visible);
@@ -78,8 +97,7 @@
      return [Math.round((r.x+r.width/2)*100/innerWidth),Math.round((r.y+r.height/2)*100/innerHeight)];
    };
    const up=pos(1),down=pos(-1);
-   const asset=unique(all('[role=tab][aria-selected=true],[aria-current=true]').filter(visible)
-       .map(t=>norm(t.innerText.split('\n')[0])).filter(v=>/^[A-Z]{3}\s*\/\s*[A-Z]{3}(?:\s*\(OTC\))?$/.test(v)));
+   const asset=current.name;
    const state=panel?'Histórico':overlay?'Janela sobreposta':asset||'Sala IQ';
    return {ok:true,up,down,summary:state+' · '+(up&&down?'direções identificadas':'direções não verificadas')};
  }
@@ -102,8 +120,7 @@
    }
    if(dialogs.length||all('[role=menu],[aria-expanded=true],input[type=password]').some(visible))
      return blocked('Outra janela aberta');
-   const pair=unique(all('[role=tab][aria-selected=true],[aria-current=true],[role=tab][aria-current=page]').filter(visible)
-     .map(e=>norm((e.innerText||'').split('\n')[0])).filter(x=>/^[A-Z]{3}\s*\/\s*[A-Z]{3}(?:\s*\(OTC\))?$/.test(x)));
+   const pair=current.name;
    const readField=(key,pattern)=>{
      const input=unique(all('input:not([type=password])').filter(e=>visible(e)&&key.test(norm(e.getAttribute('aria-label')||e.labels?.[0]?.innerText||e.placeholder).replace(/\s*\((?:R?\$|USD|BRL|€)\)$/,''))));
      const value=input?norm(input.value):'';
@@ -175,12 +192,13 @@
  if(!invest)return fail('Valor da entrada não identificável');
  const value=norm(invest.value);
  if(!/^(?:(?:R?\$|USD|BRL|€)\s*)?\d{1,6}(?:[.,]\d{1,2})?$/.test(value)||!/[1-9]/.test(value))return fail('Confira o valor da entrada');
- const active=unique(all('[role=tab][aria-selected=true],[aria-current=true],[role=tab][aria-current=page]').filter(visible)
-   .map(e=>norm((e.innerText||'').split('\n')[0])).filter(x=>/^[A-Z]{3}\s*\/\s*[A-Z]{3}(?:\s*\(OTC\))?$/.test(x)));
- if(!active)return fail('Par de moedas ativo não identificável');
- if(!/\b(BINARIA|BINARY|BINAIRE|BINAR|BINARIO|BINER)\b/.test(text))return fail('Modalidade binária não identificada');
- const key=[active,value].join('|');
- if(command==='check')return {ok:true,key,summary:active+' · '+value+' · prazo da IQ'};
+ const active=current.name;
+ if(!active)return fail('Ativo selecionado não identificável');
+ const kinds=current.kinds.length?current.kinds:modesOf(panel.innerText);
+ const mode=unique(kinds.length?kinds:modesOf(text));
+ if(mode!=='BINARY'&&mode!=='DIGITAL')return fail('Confira a modalidade Binária ou Digital do ativo selecionado');
+ const key=[active,mode,value].join('|');
+ if(command==='check')return {ok:true,key,summary:active+' · '+mode+' · '+value+' · prazo da IQ'};
  if(command!=='send'||(direction!==1&&direction!==-1)||expected!==key)return fail('Conta ou parâmetros mudaram');
  const target=direction===1?up:down;
  if(!visible(target)||!enabled(target)||!visible(selector)||!document.hasFocus()||Date.now()>deadline)
