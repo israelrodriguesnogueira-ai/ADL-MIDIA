@@ -437,7 +437,17 @@ public final class MainActivity extends Activity {
         read=button("Pausar",v->{
             if(showing)toggleJournal();
             paused=!paused;hideCrop();
-            suspendReading(paused?"Leitura pausada.":"Buscando o gráfico…");schedule(250);
+            if(paused){
+                suspendReading("Leitura pausada.");
+                return;
+            }
+            // Retomar is an explicit request for a fresh scan, including the result screen.
+            cancelPending("Nova leitura solicitada");
+            rearmPending=false;
+            due=0;
+            stop("Buscando o gráfico…");
+            web.requestFocus();
+            schedule(250);
         });
         Button reload=button("IQ",v->{if(updates!=null&&updates.available()){updates.offer();return;}paused=false;resetArea();web.loadUrl(ROOM);});
         try(java.io.InputStream input=getAssets().open("practice.js");
