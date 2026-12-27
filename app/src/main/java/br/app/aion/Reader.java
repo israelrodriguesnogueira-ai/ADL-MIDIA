@@ -80,24 +80,47 @@ final class Reader {
         if(n<10||max-min<6||moving<Math.max(4,n*.09))return null;
         return new Sample(true,ys,n);
     }
+    // Keep horizontal distance between candles. Missing columns must not shift all later samples.
     static Sample candles(int[] p,int w,int h){
-        int[] ys=new int[w],group=new int[w];
-        int n=0,k=0;
-        for(int x=0;x<=w;x++){
+        int[] center=new int[w]; Arrays.fill(center,-1);
+        int gap=Math.max(15,w/36),first=-1,last=-1,start=0,stop=-1,weight=0,best=0;
+        for(int x=0;x<w;x++){
             int top=h,end=-1;
-            if(x<w)for(int y=0;y<h;y++){
+            for(int y=0;y<h;y++){
                 int c=p[y*w+x],r=(c>>16)&255,g=(c>>8)&255,b=c&255;
                 if((g>90&&g>r+45&&g>b+35)||(r>130&&r>g+65&&r>b+60)){
-                    top=Math.min(top,y);end=y;
+                    top=Math.min(top,y); end=y;
                 }
             }
-            if(end-top>=2&&end-top<=h*.5)group[k++]=(top+end)/2;
-            else {
-                if(k>=2&&k<w*.075){Arrays.sort(group,0,k);ys[n++]=group[k/2];}
-                k=0;
-            }
+            if(end-top<2||end-top>h*.45)continue;
+            if(first<0||x-last>gap){first=x;weight=0;}
+            center[x]=(top+end)/2;last=x;weight++;
+            if(weight>best){best=weight;start=first;stop=x;}
         }
-        return n>=10?new Sample(false,ys,n):null;
+        if(stop-start<Math.max(48,w/4)||best<25)return null;
+        int[] y=new int[w];int n=0,groups=0;
+        for(int i=start;i<=stop;){
+            if(center[i]<0){i++;continue;}
+            int j=i;while(j<=stop&&center[j]>=0)j++;
+            if(j-i>=2)groups++;
+            i=j;
+        }
+        if(groups<10)return null;
+        // Median filter then interpolate only within the continuous run.
+        int[] smooth=center.clone();
+        for(int i=start+1;i<stop;i++){
+            int a=center[i-1],b=center[i],c=center[i+1];
+            if(a>=0&&b>=0&&c>=0)smooth[i]=Math.max(Math.min(a,b),Math.min(Math.max(a,b),c));
+        }
+        for(int i=start+1;i<stop;i++){
+            if(smooth[i]>=0)continue;
+            int j=i;while(smooth[j]<0)j++;
+            int left=i-1;
+            for(;i<j;i++)smooth[i]=smooth[left]+(smooth[j]-smooth[left])*(i-left)/(j-left);
+        }
+        for(int i=stop;i>=start;i-=4)y[n++]=smooth[i];
+        for(int i=0;i<n/2;i++){int t=y[i];y[i]=y[n-1-i];y[n-1-i]=t;}
+        return new Sample(false,y,n);
     }
     static Sample analyze(int[] pixels,int w,int h,int mode){
         Sample s=mode==2?null:line(pixels,w,h);
@@ -182,6 +205,12 @@ final class Lab {
     static double unit(double v){return Math.max(-1,Math.min(1,v));}
     static double[] features(Reader.Sample a,Reader.Sample b,Reader.Sample c){
         Match first=align(a,b),second=align(b,c);
+        return features(a,b,c,first,second);
+    }
+    static boolean motion(Match m){
+        return m!=null&&Math.abs(m.delta)>Math.max(1,m.error*1.5);
+    }
+    static double[] features(Reader.Sample a,Reader.Sample b,Reader.Sample c,Match first,Match second){
         if(first==null||second==null)return null;
         double noise=Math.max(1,(a.noise+b.noise+c.noise)/3);
         int low=Integer.MAX_VALUE,high=Integer.MIN_VALUE;
@@ -282,7 +311,7 @@ final class LiveTrack {
         if(s==null||previous!=null&&s.sameTrace(previous))return;
         samples++;
         Lab.Match m=Lab.align(previous,s);
-        if(m!=null&&Math.abs(m.delta)>Math.max(1,m.error*1.5)){
+        if(Lab.motion(m)){
             double change=Lab.unit(m.delta/(3*Math.max(1,s.noise)));
             int next=change>0?1:-1;
             if(sign!=0&&next!=sign)turns++;

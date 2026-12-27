@@ -571,13 +571,21 @@ public final class MainActivity extends Activity {
             checkpoint=captured+Lab.SAMPLE_MS;nextFrame();return;
         }
         main.removeCallbacks(deadlineTask);
-        features=Lab.features(samples[0],samples[1],samples[2]);
+        Lab.Match ab=Lab.align(samples[0],samples[1]),bc=Lab.align(samples[1],samples[2]);
+        features=Lab.features(samples[0],samples[1],samples[2],ab,bc);
         long now=System.currentTimeMillis();misses=0;
         if(features==null){
-            incomplete++;record(clock(now)+" · 3/3 · "+elapsedLabel()+" · históricos incompatíveis");
-            stop("3/3 · Sem referência estável. Nova rodada em 4 s.");schedule(4000);return;
+            String pair=ab==null?(bc==null?"1–2 e 2–3":"1–2"):"2–3";
+            String msg="3/3 · Falha de alinhamento "+pair+" · pontos "+samples[0].n+"/"+samples[1].n+"/"+samples[2].n;
+            incomplete++;record(clock(now)+" · "+elapsedLabel()+" · "+msg);
+            stop(msg+" · Nova rodada em 4 s.");schedule(4000);return;
         }
         live.refine(features);forecast=model.predict(features);alt=model.alternative(features);
+        if(!s.line&&!Lab.motion(ab)&&!Lab.motion(bc)&&live.matched==0){
+            String msg="3/3 · Velas alinhadas · variação dentro do ruído · sem envio";
+            model.skipped++;record(clock(now)+" · "+elapsedLabel()+" · "+msg+" · "+Lab.audit(Lab.Model.score(model.active,features)));
+            stop(msg);schedule(4000);return;
+        }
         if(forecast==0){
             model.skipped++;
             String audit="3/3 · "+elapsedLabel()+" · hipótese fraca · "+Lab.audit(Lab.Model.score(model.active,features));

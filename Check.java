@@ -9,7 +9,26 @@ public class Check {
   }
   return new Reader.Sample(true,y,y.length);
  }
+ static Reader.Sample chart(int sign,int step,int shift){
+  int w=640,h=260;int[] img=new int[w*h];
+  for(int i=0;i<60;i++){
+   int y=130-sign*((int)(i*1.15+9*Math.sin(i*.38)+4*Math.cos(i*.53))-35+(i==59?step*7:0));
+   for(int x=15+i*10+shift;x<21+i*10+shift;x++)for(int k=-5;k<=5;k++)
+      img[(y+k)*w+x]=i%2==0?0xff2bd475:0xffe83849;
+  }
+  return Reader.find(img,w,h,0,false);
+ }
  static void lab(){
+  for(int sign:new int[]{1,-1}){
+   Reader.Sample x=chart(sign,0,0),y=chart(sign,1,2),z=chart(sign,2,4);
+   ok(x!=null&&!x.line&&y!=null&&z!=null);
+   ok(!Lab.motion(Lab.align(x,chart(sign,0,3))));
+   ok(Lab.motion(Lab.align(x,y))&&Lab.motion(Lab.align(y,z)));
+   double[] v=Lab.features(x,y,z);
+   ok(v!=null&&new Lab.Model().predict(v)==sign);
+   ok(Lab.align(x,chart(-sign,0,0))==null);
+   System.out.println("Candles 3/3 "+Lab.direction(sign)+" OK");
+  }
   LiveTrack track=new LiveTrack();
   track.add(trace(0,0));track.add(trace(0,0));track.add(null);ok(track.samples==1);
   for(int i=1;i<=12;i++)track.add(trace(i,i%2==0?10:-10));
