@@ -121,6 +121,7 @@ public final class MainActivity extends Activity {
                     return;
                 }
                 previewRequested=true;
+                rearmPending=true;
                 last.delivery="Prévia solicitada · "+fields;
                 last.review="Confira a janela da IQ. Sem confirmação pelo AION.";
                 record(last.report());
@@ -468,6 +469,30 @@ public final class MainActivity extends Activity {
         stop(reason);schedule(4000);
     }
     private final Runnable deadlineTask=this::expireRound;
+    private boolean rearmPending;
+    private boolean rearmClickSent;
+    private boolean rearmChecking;
+    private void checkNewOption(){
+        if(rearmChecking)return;
+        rearmChecking=true;
+        final int token=generation;
+        web.evaluateJavascript(("(() => {\n  const label = element => (element.innerText || element.getAttribute('aria-label') || '')\n    .normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').trim().replace(/^\\+\\s*/, '').toLowerCase();\n  if (document.hidden || !document.hasFocus()) return 'wait';\n  const buttons = [...document.querySelectorAll('button,[role=button]')].filter(element => {\n    const box = element.getBoundingClientRect();\n    return box.width > 0 && box.height > 0 && element.contains(document.elementFromPoint(\n      box.left + box.width / 2, box.top + box.height / 2\n    ));\n  });\n  const next = buttons.filter(element => /^(nova opcao|nova operacao|new option|new trade)$/.test(label(element)));\n  if (ALLOW_CLICK && next.length === 1 && !next[0].disabled && next[0].getAttribute('aria-disabled') !== 'true') {\n    next[0].click();\n    return 'clicked';\n  }\n  const labels = buttons.map(label);\n  if (!next.length && labels.some(text => /^(acima|higher)$/.test(text))\n      && labels.some(text => /^(abaixo|lower)$/.test(text))) return 'ready';\n  return 'wait';\n})()").replace("ALLOW_CLICK",rearmClickSent?"false":"true"),result->{
+            rearmChecking=false;
+            if("\"clicked\"".equals(result))rearmClickSent=true;
+            if(token!=generation||paused||!foreground||!inRoom())return;
+            if(rearmClickSent&&"\"clicked\"".equals(result)){
+                record(clock(System.currentTimeMillis())+" · Nova opção · clique solicitado");
+            }
+            if("\"ready\"".equals(result)){
+                rearmPending=false;
+                rearmClickSent=false;
+                schedule(1200);
+                return;
+            }
+            info.setText("Aguardando a IQ liberar a próxima opção.");
+            schedule(1800);
+        });
+    }
     private void startRead(){
         checkHeat(power.getCurrentThermalStatus());
         if(!foreground)return;
@@ -475,6 +500,16 @@ public final class MainActivity extends Activity {
         if(paused||crop.getVisibility()==View.VISIBLE)return;
         if(web.getWidth()<100||web.getHeight()<100){schedule(1500);return;}
         if(hasWindowFocus()&&web.isShown()&&!showing&&!web.hasFocus())web.requestFocus();
+        if(rearmPending){
+            long remaining=due-SystemClock.elapsedRealtime();
+            if(remaining>0){
+                info.setText("Aguardando vencimento · "+((remaining+999)/1000)+" s");
+                schedule(Math.min(remaining,8000));
+                return;
+            }
+            checkNewOption();
+            return;
+        }
         warmCapture=lastHeat>=1;live=new LiveTrack();count=0;noClick="Modo de leitura";retries.reset();generation++;running=true;
         moved=false;scene="Lendo controles";visual="Aguardando captura";
         roundStart=SystemClock.elapsedRealtime();
@@ -571,7 +606,7 @@ public final class MainActivity extends Activity {
                 "Δ visual "+Math.round(match.delta)+" px"+(actual==0?" · abaixo da margem":"");
             String row=pending;pending="";last.review="Visual · "+outcome+" · "+detail;
             record(row+"\n"+clock(System.currentTimeMillis())+" · "+detail+" · "+outcome);
-            if(previewRequested)paused=true;
+            if(previewRequested)rearmPending=true;
             stop("Virtual · "+outcome+" · "+detail+"\n"+model.summary());schedule(15000);return;
         }
         if(Lab.expired(SystemClock.elapsedRealtime()-roundStart)){expireRound();return;}
