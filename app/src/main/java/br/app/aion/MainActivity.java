@@ -90,7 +90,57 @@ public final class MainActivity extends Activity {
         info.setText(title+"\n"+fallback);
         if(paused||!foreground||!hasWindowFocus()||practice==null||!inRoom())return;
         final long until=SystemClock.elapsedRealtime()+1500L;
-        focusReview(token,iqTouches,until,0,()->openReview(token,title,until));
+        int touches=iqTouches;
+        focusReview(token,touches,until,0,()->refreshReview(token,title,until,touches,0));
+    }
+    private void refreshReview(int token,String title,long until,int touches,int attempt){
+        if(!canPrepareReview(token,touches,until)||previewRequested)return;
+        int width=web.getWidth(),height=web.getHeight();
+        if(roi!=null||(previousPair!=null&&pairWidth==width&&pairHeight==height
+                &&SystemClock.elapsedRealtime()-pairCaptured<900)){
+            openReview(token,title,until);
+            return;
+        }
+        if(attempt>=2||width<100||height<100){
+            last.delivery="Prévia local · posições indisponíveis após mudança de área";
+            record(last.report());
+            info.setText(title+"\n"+last.delivery);
+            return;
+        }
+        int[] xy=new int[2];
+        web.getLocationInWindow(xy);
+        int w=Math.min(width,1200),h=Math.max(1,height*w/width);
+        Bitmap frame=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+        long captured=SystemClock.elapsedRealtime();
+        try{
+            PixelCopy.request(getWindow(),new Rect(xy[0],xy[1],xy[0]+width,xy[1]+height),frame,status->{
+                if(!canPrepareReview(token,touches,until)){frame.recycle();return;}
+                if(status!=PixelCopy.SUCCESS){
+                    frame.recycle();
+                    refreshReview(token,title,until,touches,attempt+1);
+                    return;
+                }
+                analyze.execute(()->{
+                    int[] pixels=new int[w*h];
+                    frame.getPixels(pixels,0,w,0,0,w,h);
+                    frame.recycle();
+                    int[] pair=SurfaceMap.locate(pixels,w,h);
+                    main.post(()->{
+                        if(!canPrepareReview(token,touches,until)||previewRequested)return;
+                        if(width==web.getWidth()&&height==web.getHeight()&&pair!=null){
+                            pairWidth=width;
+                            pairHeight=height;
+                            pairCaptured=captured;
+                            observe(pair);
+                        }
+                        refreshReview(token,title,until,touches,attempt+1);
+                    });
+                });
+            },main);
+        }catch(IllegalArgumentException e){
+            frame.recycle();
+            refreshReview(token,title,until,touches,attempt+1);
+        }
     }
     private void openReview(int token,String title,long until){
         long remaining=until-SystemClock.elapsedRealtime();
@@ -478,6 +528,8 @@ public final class MainActivity extends Activity {
         web.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             if(r-l==or-ol&&b-t==ob-ot)return;
             previousPair=null;
+            visual="Área alterada · renovando posições";
+            sceneRequest++;
             pairCaptured=0;
             if(roi!=null&&(roi.right>r-l||roi.bottom>b-t))hideCropAndClearArea();
             if(!running)schedule(1400);
