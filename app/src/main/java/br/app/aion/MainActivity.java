@@ -95,7 +95,8 @@ public final class MainActivity extends Activity {
     private void openReview(int token,String title,long until){
         long remaining=until-SystemClock.elapsedRealtime();
         if(remaining<=0)return;
-        String script=practice+"('review','',"+forecast+","+(System.currentTimeMillis()+remaining)+")";
+        String centers=previousPair==null?"null":java.util.Arrays.toString(previousPair);
+        String script=practice+"('review','',"+forecast+","+(System.currentTimeMillis()+remaining)+","+centers+")";
         web.evaluateJavascript(script,raw->{
             if(token!=generation||paused||!foreground||pending.isEmpty())return;
             try{

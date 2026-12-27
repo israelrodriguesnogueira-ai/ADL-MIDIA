@@ -11,6 +11,28 @@ const fn=fs.readFileSync('app/src/main/assets/practice.js','utf8').trim();
  <button onclick="document.title+='h'">Histórico de trading</button>`}));
  await page.goto('https://iqoption.com/traderoom/');
  const run=(cmd,key='',dir=1,deadline=Date.now()+2000)=>page.evaluate(fn+'('+[cmd,key,dir,deadline].map(x=>JSON.stringify(x)).join(',')+')');
+ await page.evaluate(()=>{
+   document.querySelector('section').hidden=true;
+   for(const [i,label] of ['ACIMA','ABAIXO'].entries()){
+     const d=document.createElement('dialog');
+     d.id='confirm'+i;
+     d.innerHTML=label+'<button>Confirmar</button><button>Cancelar</button>';
+     const box=document.createElement('div');
+     box.style='position:fixed;left:90vw;width:8vw;height:8vh;top:'+(61+i*12)+'vh';
+     box.setAttribute('aria-controls',d.id);
+     box.innerHTML='<span>'+label+'</span>';
+     box.onclick=()=>d.showModal();
+     document.body.append(box,d);
+   }
+ });
+ for(const side of [1,-1]){
+   const review=points=>page.evaluate(fn+"('review','',"+side+",Date.now()+1500,"+JSON.stringify(points)+")");
+   assert(!(await review([94,77,94,65])).ok);
+   assert((await review([94,65,94,77])).ok);
+   assert((await run('inspect','',side)).ok);
+   await page.evaluate(()=>document.querySelector('dialog[open]').close());
+ }
+ await page.reload();
  await page.evaluate(()=>{document.querySelector('#acc').innerText='Conta real';});
  let local=await run('review');
  assert(local.ok&&local.summary.includes('16:15')&&local.summary.includes('EUR/JPY'));

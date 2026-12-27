@@ -1,4 +1,4 @@
-(function checkPractice(command, expected, direction, deadline){
+(function checkPractice(command, expected, direction, deadline, centers){
  'use strict';
  const fail=reason=>({ok:false,reason});
  if(window.top!==window)return fail('Sala em quadro secundário');
@@ -184,7 +184,44 @@
        if(near&&u.width>=32&&d.width>=32&&u.height>=18&&d.height>=18)b=direction===1?up[0]:down[0];
      }
    }
-   if(!b)return local('Par Acima/Abaixo não identificado na tela da IQ');
+   // Use only the current full-frame detection. A pixel alone cannot establish a direction.
+   if(Array.isArray(centers)&&centers.length===4){
+     const viewport=window.visualViewport;
+     const width=viewport?.width||innerWidth;
+     const height=viewport?.height||innerHeight;
+     const hit=(offset)=>document.elementFromPoint(width*centers[offset]/100,height*centers[offset+1]/100);
+     const selected=hit(direction===1?0:2);
+     const other=hit(direction===1?2:0);
+     if(!selected||!other||selected===other)
+       return local('Par visual sobre superfície única ou coberta');
+     if(b&&!b.contains(selected))return local('Botão e posição visual divergentes');
+     if(!b){
+       const resolve=(node,side)=>{
+         if(node.closest('form,a,[inert],[aria-disabled=true],[role=dialog],dialog'))return null;
+         for(let el=node;el&&el!==document.body;el=el.parentElement){
+           if(!visible(el)||!enabled(el)||el.matches('button[type=submit],input,[formaction]'))continue;
+           const rect=el.getBoundingClientRect();
+           if(rect.width>width*.45||rect.height>height*.35)break;
+           if(dirOf(el)===side)return el;
+         }
+         return null;
+       };
+       const target=resolve(selected,direction);
+       const oppositeControl=resolve(other,-direction);
+       if(!target||!oppositeControl)return local('Par visual encontrado · rótulos da IQ inacessíveis');
+       const surface=target.closest('[aria-haspopup=dialog],[aria-controls],[popovertarget]');
+       const id=surface?.getAttribute('aria-controls')||surface?.getAttribute('popovertarget');
+       const modal=id&&document.getElementById(id);
+       const choices=modal?all(controls,modal).map(label):[];
+       const linked=modal?.matches('dialog:not([open]),[role=dialog][hidden]')&&
+         choices.some(x=>bySide(3).includes(x))&&choices.some(x=>bySide(4).includes(x));
+       if(!surface||!linked||!visible(surface)||!enabled(surface)||surface.contains(other)||
+          surface.matches('input,button[type=submit],[formaction]')||surface.form)
+         return local('Par visual reconhecido · confirmação da IQ sem vínculo verificável');
+       b=surface;
+     }
+   }
+   if(!b)return local('Par Acima/Abaixo ausente na página e na captura');
    if(Date.now()>deadline)return local('Prazo do primeiro toque encerrado');
    if(!document.hasFocus())return local('IQ perdeu o foco antes do primeiro toque');
    b.click();
