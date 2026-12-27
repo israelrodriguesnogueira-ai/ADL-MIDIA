@@ -239,12 +239,38 @@ final class Lab {
         return String.format(java.util.Locale.ROOT,"%s · pontuação %+.4f",side,score);
     }
     static final class Match {
-        double error=Double.POSITIVE_INFINITY,delta;
+        double error=Double.POSITIVE_INFINITY,delta,gain=1;
         int shift;
     }
     // Fit the shared history to account for scrolling and vertical rescaling.
     // Exclude both endpoints from the fit so the target is never an anchor.
     static Match align(Reader.Sample a,Reader.Sample b){
+        Match direct=alignShared(a,b);
+        if(direct!=null||a==null||b==null||a.line||b.line||a.sameTrace(b))return direct;
+        // A viewport resize can change the pixels between candles. Retry only
+        // with nearby horizontal scales and require an unambiguous direction.
+        Match best=null;
+        for(double scale:new double[]{.85,.90,.95,1.05,1.10,1.15}){
+            int count=1+(int)((a.n-1)*scale);
+            if(count<9)continue;
+            int[] y=new int[count];
+            for(int i=0;i<count;i++){
+                double x=a.n-1-(count-1-i)/scale;
+                int left=(int)x;
+                double fraction=x-left;
+                y[i]=(int)Math.round(a.trace[left]*(1-fraction)+a.trace[Math.min(a.n-1,left+1)]*fraction);
+            }
+            Reader.Sample resized=new Reader.Sample(false,y,count);
+            resized.tail=Math.max(2,(int)Math.ceil(a.tail*scale));
+            Match candidate=alignShared(resized,b);
+            if(candidate==null||candidate.error>Math.max(2.5,Math.min(4,b.noise)))continue;
+            if(best!=null&&Math.signum(candidate.delta)!=Math.signum(best.delta)&&
+                Math.abs(candidate.delta-best.delta)>Math.max(3,2*Math.max(candidate.error,best.error)))return null;
+            if(best==null||candidate.error<best.error)best=candidate;
+        }
+        return best;
+    }
+    private static Match alignShared(Reader.Sample a,Reader.Sample b){
         if(a==null||b==null||a.line!=b.line||a.sameTrace(b))return null;
         int min=Math.min(a.n,b.n),required=Math.max(a.line?22:9,(int)(min*.48));
         Match best=new Match();
@@ -265,7 +291,7 @@ final class Lab {
             if(err>Math.max(3,Math.min(7,b.noise*1.25)))continue;
             loss[k+b.n]=err;
             if(err<best.error){
-                best.error=err;best.shift=k;
+                best.error=err;best.shift=k;best.gain=gain;
                 best.delta=gain*a.trace[a.n-1]+offset-b.trace[b.n-1];
             }
         }
@@ -284,12 +310,12 @@ final class Lab {
     }
     static double[] features(Reader.Sample a,Reader.Sample b,Reader.Sample c,Match first,Match second){
         if(first==null||second==null)return null;
-        double noise=Math.max(1,(a.noise+b.noise+c.noise)/3);
+        double noise=Math.max(1,(a.noise*first.gain*second.gain+b.noise*second.gain+c.noise)/3);
         int low=Integer.MAX_VALUE,high=Integer.MIN_VALUE;
         for(int y:c.trace){low=Math.min(low,y);high=Math.max(high,y);}
         double position=(high+low-2.0*c.trace[c.n-1])/Math.max(1,high-low);
-        return new double[]{unit((a.trend+b.trend+c.trend)/(24*noise)),
-          unit((first.delta+second.delta)/(5*noise)),unit(c.recent/(3*noise)),position};
+        return new double[]{unit((a.trend*first.gain*second.gain+b.trend*second.gain+c.trend)/(24*noise)),
+          unit((first.delta*second.gain+second.delta)/(5*noise)),unit(c.recent/(3*noise)),position};
     }
     static int outcome(Match m,long lateness){
         if(m==null||lateness<0||lateness>2000||Math.abs(m.delta)<=Math.max(2,2*m.error))return 0;
