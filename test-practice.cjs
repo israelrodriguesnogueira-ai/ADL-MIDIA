@@ -13,8 +13,12 @@ const fn=fs.readFileSync('app/src/main/assets/practice.js','utf8').trim();
  const run=(cmd,key='',dir=1,deadline=Date.now()+2000)=>page.evaluate(fn+'('+[cmd,key,dir,deadline].map(x=>JSON.stringify(x)).join(',')+')');
  await page.evaluate(()=>{document.querySelector('#acc').innerText='Conta real';});
  let local=await run('review');
- assert(!local.ok&&local.summary.includes('16:15')&&local.summary.includes('EUR/JPY'));
- assert.equal(await page.title(),'');
+ assert(local.ok&&local.summary.includes('16:15')&&local.summary.includes('EUR/JPY'));
+ assert.equal(await page.title(),'u');
+ await page.evaluate(()=>document.title='');
+ assert((await run('review','',-1)).ok);
+ assert.equal(await page.title(),'d');
+ await page.evaluate(()=>document.title='');
  await page.evaluate(()=>{
    const buttons=document.querySelectorAll('section button');
    ['Acima','Abaixo'].forEach((d,i)=>{

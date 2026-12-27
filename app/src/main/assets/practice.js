@@ -138,7 +138,14 @@
      const id=b.getAttribute('aria-controls')||b.getAttribute('popovertarget');
      const dialog=id&&document.getElementById(id);
      const linked=dialog&&dialog.matches('dialog:not([open]),[role=dialog][hidden]')&&!visible(dialog);
-     if(!linked&&!b.matches('[aria-haspopup="dialog"]'))return false;
+     if(id&&!linked&&!b.matches('[aria-haspopup="dialog"]'))return false;
+     if(!linked&&!b.matches('[aria-haspopup="dialog"]')){
+       // The user's IQ configuration governs what the ordinary direction button opens.
+       // Require both controls before using the mobile layout fallback.
+       if(dirOf(b)!==direction)return false;
+       const opposite=unique(buttons.filter(other=>enabled(other)&&dirOf(other)===-direction));
+       return !!opposite;
+     }
      const name=clean(b.innerText);
      const descriptions=[b.getAttribute('aria-label'),b.title].map(norm).filter(Boolean);
      return locales.some(row=>row[index].some(alias=>{
@@ -152,7 +159,7 @@
      }));
    });
    const b=unique(matches);
-   if(!b||Date.now()>deadline||!document.hasFocus())return local('Abertura de confirmação não verificada');
+   if(!b||Date.now()>deadline||!document.hasFocus())return local('Botão da direção indisponível, ambíguo ou fora do prazo');
    b.click();
    return {ok:true,summary};
  }
