@@ -212,7 +212,7 @@ public final class MainActivity extends Activity {
     private double[] features;
     private int forecast,alt,minutes;
     private long due;
-    private int expirySamples,expiryHits;
+    private int expirySamples,expiryHits,visibleResults;
     private long expiryDue;
     private String expiryNote;
 
@@ -249,14 +249,18 @@ public final class MainActivity extends Activity {
     private String clock(long t){
         return android.text.format.DateFormat.format("dd/MM HH:mm:ss",t).toString();
     }
+    private String getVersionLabel(){
+        try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}
+        catch(android.content.pm.PackageManager.NameNotFoundException e){return "Galaxy";}
+    }
     private void display(){
-        journal.setText((lastHeat>=2?"Calor · intervalo de 8 s\n":"")+captureInfo+" · "+(web!=null&&web.hasFocus()?"IQ com foco":"IQ sem foco")+"\n"+scene+"\n"+visual+"\n"+(last.signal.isEmpty()?"":last.report()+"\n\n")+"SIMULAÇÃO · "+minutes+" min · leituras incompletas "+incomplete+"\nVisual até o vencimento · original "+expiryHits+" · inverso "+(expirySamples-expiryHits)+" · total "+expirySamples+"\n"+model.summary()+
+        journal.setText("AION "+getVersionLabel()+" · "+(pending.isEmpty()?"sem medição pendente":paused?"medição pausada":running?"acompanhando":"aguardando retorno")+"\n"+(lastHeat>=2?"Calor · intervalo de 8 s\n":"")+captureInfo+" · "+(web!=null&&web.hasFocus()?"IQ com foco":"IQ sem foco")+"\n"+scene+"\n"+visual+"\n"+(last.signal.isEmpty()?"":last.report()+"\n\n")+"Resultados visíveis em acompanhamento "+visibleResults+"\nPrazo local · "+minutes+" min · leituras incompletas "+incomplete+"\nVisual até o vencimento · original "+expiryHits+" · inverso "+(expirySamples-expiryHits)+" · total "+expirySamples+"\n"+model.summary()+
             "\n"+(pending.isEmpty()?"":"Em curso · "+pending+"\n")+history);
 
     }
     private boolean save(){
         display();
-        boolean ok=db.edit().putInt("expirySamples",expirySamples).putInt("expiryHits",expiryHits).putString("state",model.save()).putString("pending",pending)
+        boolean ok=db.edit().putInt("visibleResults",visibleResults).putInt("expirySamples",expirySamples).putInt("expiryHits",expiryHits).putString("state",model.save()).putString("pending",pending)
             .putString("signal",last.signal).putString("delivery",last.delivery).putString("review",last.review)
             .putInt("incomplete",incomplete).putBoolean("awaitingIQ",awaitingIQ)
             .putString("history",history).putInt("minutes",minutes).commit();
@@ -296,6 +300,7 @@ public final class MainActivity extends Activity {
           .setItems(new String[]{"1 minuto","5 minutos","10 minutos"},(dialog,i)->{
             int next=new int[]{1,5,10}[i];if(next==minutes)return;
             getSharedPreferences("lab",0).edit().putInt("horizon",next).commit();
+            cancelPending("prazo alterado");
             minutes=next;openLab();log.setText(showing?"Voltar":"Diário");
             info.setText("Prazo virtual "+minutes+" min. Toque em Retomar.");
           }).show();
@@ -305,6 +310,7 @@ public final class MainActivity extends Activity {
         model=Lab.Model.load(db.getString("state",""));
         pending=db.getString("pending","");history=db.getString("history","");
         last=new Projection(db.getString("signal",""),db.getString("delivery",""),db.getString("review",""));
+        visibleResults=db.getInt("visibleResults",0);
         expirySamples=db.getInt("expirySamples",0);
         expiryHits=db.getInt("expiryHits",0);
         incomplete=db.getInt("incomplete",0);
@@ -319,6 +325,16 @@ public final class MainActivity extends Activity {
         if(!ready){
             info.setText("Entre na sala da IQ. A leitura começa sozinha.");
             schedule(3000);return;
+        }
+        if(!pending.isEmpty()){
+            // Keep the original frame, forecast and monotonic deadline across a temporary pause.
+            generation++;
+            running=true;
+            read.setText("Pausar");
+            info.setText("Retomando conferência · "+expiryNote);
+            main.removeCallbacks(tick);
+            main.post(tick);
+            return;
         }
         startRead();
     }
@@ -371,7 +387,7 @@ public final class MainActivity extends Activity {
         read=button("Pausar",v->{
             if(showing)toggleJournal();
             paused=!paused;hideCrop();
-            stop(paused?"Leitura pausada.":"Buscando o gráfico…");schedule(250);
+            suspendReading(paused?"Leitura pausada.":"Buscando o gráfico…");schedule(250);
         });
         Button reload=button("IQ",v->{if(updates!=null&&updates.available()){updates.offer();return;}paused=false;resetArea();web.loadUrl(ROOM);});
         try(java.io.InputStream input=getAssets().open("practice.js");
@@ -471,6 +487,19 @@ public final class MainActivity extends Activity {
         // Thermal status affects sampling only. Android controls the device lifecycle.
         lastHeat=level;
     }
+    private void suspendReading(String message){
+        if(pending.isEmpty()){
+            stop(message);
+            return;
+        }
+        running=false;
+        generation++;
+        main.removeCallbacks(deadlineTask);
+        main.removeCallbacks(tick);
+        main.removeCallbacks(launch);
+        read.setText(paused?"Retomar":"Pausar");
+        info.setText(message+" · acompanhamento preservado");
+    }
     private void stop(String message){
         if(awaitingIQ)receipt("Retorno incerto · confira a IQ");
 
@@ -481,7 +510,7 @@ public final class MainActivity extends Activity {
         if(info!=null)info.setText(message);
     }
     private void hideCrop(){crop.setVisibility(View.GONE);crop.rect.setEmpty();area.setText(roi==null?"Área":"Auto área");}
-    private void resetArea(){roi=null;hideCrop();misses=0;stop(paused?"Leitura pausada.":"Localizando o gráfico…");}
+    private void resetArea(){roi=null;hideCrop();misses=0;suspendReading(paused?"Leitura pausada.":"Localizando o gráfico…");}
     private long roundStart;
     private String elapsedLabel(){
         return String.format(java.util.Locale.ROOT,"%.1f s",(SystemClock.elapsedRealtime()-roundStart)/1000.0);
@@ -558,7 +587,8 @@ public final class MainActivity extends Activity {
         if(button==null||paused||showing||!foreground||!inRoom()||!hasWindowFocus()
             ||!web.isShown()||touches!=iqTouches||SystemClock.elapsedRealtime()-captured>900)return false;
         if(!pending.isEmpty()){
-            last.review="Resultado visível na IQ · medição encerrada";
+            visibleResults++;
+            last.review="Resultado visível na IQ · medição encerrada · ordem sem vínculo confirmado";
             String row=pending;
             pending="";
             record(row+" · "+last.review);
@@ -726,7 +756,7 @@ public final class MainActivity extends Activity {
     private void accept(Reader.Sample s,long captured){
         checkHeat(power.getCurrentThermalStatus());
         if(!running)return;
-        if(!hasWindowFocus()||!inRoom()){stop("Aguardando a sala.");schedule(2500);return;}
+        if(!hasWindowFocus()||!inRoom()){suspendReading("Aguardando a sala.");schedule(2500);return;}
         if(!pending.isEmpty()){
             Lab.Match match=Lab.align(samples[2],s);
             if(captured<due){
@@ -840,7 +870,7 @@ public final class MainActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean focus){
         super.onWindowFocusChanged(focus);
         if(web==null||paused)return;
-        if(!focus&&running)stop("Aguardando o retorno à sala.");
+        if(!focus&&running)suspendReading("Aguardando o retorno à sala.");
         if(focus&&!running)schedule(1200);
     }
     @Override protected void onResume(){
@@ -851,7 +881,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onPause(){
         foreground=false;power.removeThermalStatusListener(temperature);
-        resetArea();stop("Pausado em segundo plano.");
+        suspendReading("Pausado em segundo plano.");
         web.onPause();web.pauseTimers();super.onPause();
     }
     @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);resetArea();schedule(1500);}
