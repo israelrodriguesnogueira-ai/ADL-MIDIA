@@ -65,6 +65,28 @@ public final class MainActivity extends Activity {
         });
     }
     // The review branch has no order submission or dialog confirmation call.
+    private int iqTouches;
+    private boolean canPrepareReview(int token,int touches,long until){
+        return generation==token&&touches==iqTouches&&running&&!paused&&foreground&&!showing
+            &&hasWindowFocus()&&web.isShown()&&inRoom()&&!pending.isEmpty()
+            &&SystemClock.elapsedRealtime()<until;
+    }
+    private void focusReview(int token,int touches,long until,int attempt,Runnable once){
+        if(!canPrepareReview(token,touches,until))return;
+        if(!web.hasFocus())web.requestFocus();
+        // Only the read-only focus probe can repeat. Never replay a click.
+        web.evaluateJavascript("document.hasFocus() && !document.hidden",result->{
+            if(!canPrepareReview(token,touches,until))return;
+            if("true".equals(result)&&web.hasFocus()){once.run();return;}
+            if(attempt<3){
+                main.postDelayed(()->focusReview(token,touches,until,attempt+1,once),100);
+            }else{
+                last.delivery="Prévia local · foco da IQ indisponível";
+                record(last.report());
+                info.setText(last.delivery+" · Sem clique");
+            }
+        });
+    }
     private void reviewIQ(long now){
         final int token=generation;
         final String title="3/3 · "+(forecast>0?"ACIMA / HIGHER":"ABAIXO / LOWER")+" · "+clock(now);
@@ -72,7 +94,13 @@ public final class MainActivity extends Activity {
         last.delivery=fallback;save();
         info.setText(title+"\n"+fallback);
         if(paused||!foreground||!hasWindowFocus()||practice==null||!inRoom())return;
-        String script=practice+"('review','',"+forecast+","+(System.currentTimeMillis()+1500L)+")";
+        final long until=SystemClock.elapsedRealtime()+1500L;
+        focusReview(token,iqTouches,until,0,()->openReview(token,title,until));
+    }
+    private void openReview(int token,String title,long until){
+        long remaining=until-SystemClock.elapsedRealtime();
+        if(remaining<=0)return;
+        String script=practice+"('review','',"+forecast+","+(System.currentTimeMillis()+remaining)+")";
         web.evaluateJavascript(script,raw->{
             if(token!=generation||paused||!foreground||pending.isEmpty())return;
             try{
@@ -385,7 +413,10 @@ public final class MainActivity extends Activity {
         minutes=getSharedPreferences("lab",0).getInt("horizon",10);openLab();
         FrameLayout stage=new FrameLayout(this);
         web=new WebView(this);
+        web.setFocusable(true);
+        web.setFocusableInTouchMode(true);
         web.setOnTouchListener((v,e)->{
+            if(e.getActionMasked()==MotionEvent.ACTION_DOWN)iqTouches++;
             if(e.getActionMasked()==MotionEvent.ACTION_DOWN&&!key.isEmpty()){
                 noClick="Interação na IQ";disarm();info.setText("Interação na IQ. Leitura mantida, demo desativada.");
             }
@@ -458,6 +489,7 @@ public final class MainActivity extends Activity {
         if(!ready||!inRoom()){info.setText("Abra a sala da IQ antes de iniciar.");return;}
         if(paused||crop.getVisibility()==View.VISIBLE)return;
         if(web.getWidth()<100||web.getHeight()<100){schedule(1500);return;}
+        if(hasWindowFocus()&&web.isShown()&&!showing&&!web.hasFocus())web.requestFocus();
         warmCapture=lastHeat>=1;live=new LiveTrack();count=0;noClick="Modo de leitura";retries.reset();generation++;running=true;
         moved=false;scene="Lendo controles";visual="Aguardando captura";
         roundStart=SystemClock.elapsedRealtime();
