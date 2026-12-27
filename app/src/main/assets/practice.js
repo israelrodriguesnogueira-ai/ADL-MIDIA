@@ -192,8 +192,15 @@
      const hit=(offset)=>document.elementFromPoint(width*centers[offset]/100,height*centers[offset+1]/100);
      const selected=hit(direction===1?0:2);
      const other=hit(direction===1?2:0);
-     if(!selected||!other||selected===other)
-       return local('Par visual sobre superfície única ou coberta');
+     if(!selected||!other)return local('Par visual fora da área tocável');
+     if(selected===other){
+       if(selected.matches('canvas')&&visible(selected)&&enabled(selected)&&
+          centers.every(value=>Number.isFinite(value)&&value>0&&value<100)&&
+          Math.abs(centers[0]-centers[2])<=4&&centers[0]>65&&centers[2]>65&&
+          centers[1]<centers[3]&&Date.now()<=deadline)
+         return {ok:false,nativeTap:true,summary,reason:'Par visual na superfície de toque da IQ'};
+       return local('Par visual alvo de superfície coberta ou não reconhecida');
+     }
      if(b&&!b.contains(selected))return local('Botão e posição visual divergentes');
      if(!b){
        const resolve=(node,side)=>{

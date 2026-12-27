@@ -95,14 +95,26 @@ public final class MainActivity extends Activity {
     private void openReview(int token,String title,long until){
         long remaining=until-SystemClock.elapsedRealtime();
         if(remaining<=0)return;
-        String centers=previousPair==null?"null":java.util.Arrays.toString(previousPair);
+        final int[] pair=previousPair;
+        final int touches=iqTouches;
+        final int direction=forecast;
+        String centers=pair==null?"null":java.util.Arrays.toString(pair);
         String script=practice+"('review','',"+forecast+","+(System.currentTimeMillis()+remaining)+","+centers+")";
         web.evaluateJavascript(script,raw->{
             if(token!=generation||paused||!foreground||pending.isEmpty())return;
             try{
                 org.json.JSONObject answer=new org.json.JSONObject(raw);
                 String fields=answer.optString("summary","");
-                if(!answer.optBoolean("ok")){
+                boolean nativeTap=answer.optBoolean("nativeTap")&&pair!=null&&
+                    canPrepareReview(token,touches,until)&&!previewRequested&&web.hasFocus()&&
+                    pair==previousPair&&SystemClock.elapsedRealtime()-pairCaptured<1500&&
+                    pairWidth==web.getWidth()&&pairHeight==web.getHeight();
+                if(nativeTap){
+                    previewRequested=true;
+                    int offset=direction>0?0:2;
+                    pressIqSurface(pair[offset]*pairWidth/100f,pair[offset+1]*pairHeight/100f);
+                }
+                if(!answer.optBoolean("ok")&&!nativeTap){
                     last.delivery="Prévia local · "+answer.optString("reason","Dados indisponíveis")+" · "+fields;
                     record(last.report());info.setText(title+" · Prévia local\n"+fields+"\nSem clique · "+answer.optString("reason","Confira na IQ"));
                     return;
@@ -130,8 +142,17 @@ public final class MainActivity extends Activity {
             }
         });
     }
+    private void pressIqSurface(float x,float y){
+        long down=SystemClock.uptimeMillis();
+        for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}){
+            MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,x,y,0);
+            try{web.dispatchTouchEvent(event);}finally{event.recycle();}
+        }
+    }
     private String visual="Aguardando captura",scene="Aguardando controles";
     private int[] previousPair;
+    private long pairCaptured;
+    private int pairWidth,pairHeight;
     private boolean moved;
     private int sceneRequest;
     private void observe(int[] pair){
@@ -464,7 +485,11 @@ public final class MainActivity extends Activity {
                         if(token!=generation||!running)return;
                         captureInfo=(manual?"Área ":"Tela ")+w+"×"+h+" · "+
                             (sample==null?"sem traçado":(sample.line?"Linha":"Velas")+" · "+sample.n+" pontos");
-                        if(inspect)observe(pair);
+                        if(inspect){
+                            pairCaptured=captured;
+                            pairWidth=web.getWidth();pairHeight=web.getHeight();
+                            observe(pair);
+                        }
                         accept(sample,captured);
                     });
                 });

@@ -33,6 +33,16 @@ const fn=fs.readFileSync('app/src/main/assets/practice.js','utf8').trim();
    await page.evaluate(()=>document.querySelector('dialog[open]').close());
  }
  await page.reload();
+ await page.evaluate(()=>{
+   const canvas=document.createElement('canvas');
+   canvas.id='iq-surface';
+   canvas.style='position:fixed;inset:0;width:100vw;height:100vh;z-index:99';
+   document.body.append(canvas);
+ });
+ const surface=points=>page.evaluate(fn+"('review','',-1,Date.now()+1500,"+JSON.stringify(points)+")");
+ assert((await surface([94,65,94,77])).nativeTap);
+ assert(!(await surface([94,77,94,65])).nativeTap);
+ await page.evaluate(()=>document.querySelector('#iq-surface').remove());
  await page.evaluate(()=>{document.querySelector('#acc').innerText='Conta real';});
  let local=await run('review');
  assert(local.ok&&local.summary.includes('16:15')&&local.summary.includes('EUR/JPY'));
