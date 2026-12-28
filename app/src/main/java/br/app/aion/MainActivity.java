@@ -156,7 +156,7 @@ public final class MainActivity extends Activity {
                 org.json.JSONObject answer=new org.json.JSONObject(raw);
                 String fields=answer.optString("summary","");
                 if(!fields.isEmpty())readExpiry(fields);
-                boolean nativeTap=answer.optBoolean("nativeTap")&&pair!=null&&
+                boolean nativeTap=false&&answer.optBoolean("nativeTap")&&pair!=null&&
                     canPrepareReview(token,touches,until)&&!previewRequested&&web.hasFocus()&&
                     pair==previousPair&&SystemClock.elapsedRealtime()-pairCaptured<1500&&
                     pairWidth==web.getWidth()&&pairHeight==web.getHeight();
@@ -198,7 +198,7 @@ public final class MainActivity extends Activity {
         long down=SystemClock.uptimeMillis();
         for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}){
             MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,x,y,0);
-            try{web.dispatchTouchEvent(event);}finally{event.recycle();}
+            try{}finally{event.recycle();}
         }
     }
     private String visual="Aguardando captura",scene="Aguardando controles";
@@ -259,6 +259,7 @@ public final class MainActivity extends Activity {
     }
     private android.content.SharedPreferences db;
     private Lab.Model model;
+    private Shadow shadow=new Shadow();
     private double[] features;
     private int forecast,alt,minutes;
     private long due;
@@ -304,13 +305,13 @@ public final class MainActivity extends Activity {
         catch(android.content.pm.PackageManager.NameNotFoundException e){return "Galaxy";}
     }
     private void display(){
-        journal.setText("AION "+getVersionLabel()+" · "+(pending.isEmpty()?"sem medição pendente":paused?"medição pausada":running?"acompanhando":"aguardando retorno")+"\n"+(lastHeat>=2?"Calor · intervalo de 8 s\n":"")+captureInfo+" · "+(web!=null&&web.hasFocus()?"IQ com foco":"IQ sem foco")+"\n"+scene+"\n"+visual+"\n"+(last.signal.isEmpty()?"":last.report()+"\n\n")+"Resultados visíveis em acompanhamento "+visibleResults+"\nPrazo local · "+minutes+" min · leituras incompletas "+incomplete+"\nVisual até o vencimento · original "+expiryHits+" · inverso "+(expirySamples-expiryHits)+" · total "+expirySamples+"\n"+model.summary()+
+        journal.setText("AION "+getVersionLabel()+" · "+(pending.isEmpty()?"sem medição pendente":paused?"medição pausada":running?"acompanhando":"aguardando retorno")+"\n"+(lastHeat>=2?"Calor · intervalo de 8 s\n":"")+captureInfo+" · "+(web!=null&&web.hasFocus()?"IQ com foco":"IQ sem foco")+"\n"+scene+"\n"+visual+"\n"+(last.signal.isEmpty()?"":last.report()+"\n\n")+"Resultados visíveis em acompanhamento "+visibleResults+"\nPrazo local · "+minutes+" min · leituras incompletas "+incomplete+"\nVisual até o vencimento · original "+expiryHits+" · inverso "+(expirySamples-expiryHits)+" · total "+expirySamples+"\n"+model.summary()+"\n"+shadow.report()+
             "\n"+(pending.isEmpty()?"":"Em curso · "+pending+"\n")+history);
 
     }
     private boolean save(){
         display();
-        boolean ok=db.edit().putInt("visibleResults",visibleResults).putInt("expirySamples",expirySamples).putInt("expiryHits",expiryHits).putString("state",model.save()).putString("pending",pending)
+        boolean ok=db.edit().putString("shadow1",shadow.save()).putInt("visibleResults",visibleResults).putInt("expirySamples",expirySamples).putInt("expiryHits",expiryHits).putString("state",model.save()).putString("pending",pending)
             .putString("signal",last.signal).putString("delivery",last.delivery).putString("review",last.review)
             .putInt("incomplete",incomplete).putBoolean("awaitingIQ",awaitingIQ)
             .putString("history",history).putInt("minutes",minutes).commit();
@@ -357,6 +358,7 @@ public final class MainActivity extends Activity {
     }
     private void openLab(){
         db=getSharedPreferences("lab-"+minutes,0);
+        shadow=Shadow.load(db.getString("shadow1",""));
         model=Lab.Model.load(db.getString("state",""));
         pending=db.getString("pending","");history=db.getString("history","");
         last=new Projection(db.getString("signal",""),db.getString("delivery",""),db.getString("review",""));
@@ -474,13 +476,9 @@ public final class MainActivity extends Activity {
         }
         read.setTextColor(INK);read.setBackgroundColor(MINT);
         root.addView(bar);
-        updates=new Updates(this,reload,()->foreground&&!isFinishing()&&!isDestroyed(),()->{
-            paused=true;stop("Atualização solicitada. Toque em Retomar para voltar.");
-        });
-        reload.setOnLongClickListener(v->{updates.check(true);return true;});
         info=new TextView(this);info.setTextColor(Color.WHITE);info.setTextSize(12);
         info.setPadding(dp(8),dp(2),dp(8),dp(2));info.setLines(2);info.setVerticalScrollBarEnabled(true);info.setMovementMethod(android.text.method.ScrollingMovementMethod.getInstance());
-        info.setText("AION Galaxy · Segure IQ para consultar atualizações.");
+        info.setText("AION Laboratório · Somente leitura");
         // Keep the IQ viewport stable as status messages change during capture.
         Paint.FontMetricsInt statusFont=info.getPaint().getFontMetricsInt();
         int statusHeight=2*info.getLineHeight()+
@@ -691,8 +689,8 @@ public final class MainActivity extends Activity {
         }
         due=0;
         rearmPending=true;
-        stop(rearmClickSent?"Nova opção · aguardando resposta da IQ":"Resultado visível · aguardando nova opção");
-        if(!rearmClickSent&&!paused){
+        stop("Laboratório · abra Nova opção manualmente");
+        if(false){
             rearmClickSent=true;
             pressIqSurface(button[0]*web.getWidth()/(float)width,button[1]*web.getHeight()/(float)height);
             record(clock(System.currentTimeMillis())+" · Nova opção · toque solicitado");
@@ -749,7 +747,7 @@ public final class MainActivity extends Activity {
         if(rearmChecking)return;
         rearmChecking=true;
         final int token=generation;
-        web.evaluateJavascript(("(() => {\n  const label = element => (element.innerText || element.getAttribute('aria-label') || '')\n    .normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').trim().replace(/^\\+\\s*/, '').toLowerCase();\n  if (document.hidden || !document.hasFocus()) return 'wait';\n  const buttons = [...document.querySelectorAll('button,[role=button]')].filter(element => {\n    const box = element.getBoundingClientRect();\n    return box.width > 0 && box.height > 0 && element.contains(document.elementFromPoint(\n      box.left + box.width / 2, box.top + box.height / 2\n    ));\n  });\n  const next = buttons.filter(element => /^(nova opcao|nova operacao|new option|new trade)$/.test(label(element)));\n  if (ALLOW_CLICK && next.length === 1 && !next[0].disabled && next[0].getAttribute('aria-disabled') !== 'true') {\n    next[0].click();\n    return 'clicked';\n  }\n  const labels = buttons.map(label);\n  if (!next.length && labels.some(text => /^(acima|higher)$/.test(text))\n      && labels.some(text => /^(abaixo|lower)$/.test(text))) return 'ready';\n  return 'wait';\n})()").replace("ALLOW_CLICK",rearmClickSent?"false":"true"),result->{
+        web.evaluateJavascript(("(() => {\n  const label = element => (element.innerText || element.getAttribute('aria-label') || '')\n    .normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').trim().replace(/^\\+\\s*/, '').toLowerCase();\n  if (document.hidden || !document.hasFocus()) return 'wait';\n  const buttons = [...document.querySelectorAll('button,[role=button]')].filter(element => {\n    const box = element.getBoundingClientRect();\n    return box.width > 0 && box.height > 0 && element.contains(document.elementFromPoint(\n      box.left + box.width / 2, box.top + box.height / 2\n    ));\n  });\n  const next = buttons.filter(element => /^(nova opcao|nova operacao|new option|new trade)$/.test(label(element)));\n  if (ALLOW_CLICK && next.length === 1 && !next[0].disabled && next[0].getAttribute('aria-disabled') !== 'true') {\n    \n    return 'clicked';\n  }\n  const labels = buttons.map(label);\n  if (!next.length && labels.some(text => /^(acima|higher)$/.test(text))\n      && labels.some(text => /^(abaixo|lower)$/.test(text))) return 'ready';\n  return 'wait';\n})()").replace("ALLOW_CLICK",rearmClickSent?"false":"true"),result->{
             rearmChecking=false;
             if("\"clicked\"".equals(result))rearmClickSent=true;
             if(token!=generation||paused||showing||!foreground||!inRoom())return;
@@ -883,6 +881,7 @@ public final class MainActivity extends Activity {
             }else{
                 outcome="Prazo local · "+model.settle(features,forecast,alt,actual);
             }
+            outcome+=" · "+shadow.finish(actual,expiryDue>0,captured-due);
             String detail=captured-due>2000?"captura atrasada":match==null?"histórico incompatível ou repetido":
                 "Δ visual "+Math.round(match.delta)+" px"+(actual==0?" · abaixo da margem":"");
             String row=pending;pending="";last.review="Visual · "+outcome+" · "+detail;
@@ -961,11 +960,13 @@ public final class MainActivity extends Activity {
         expiryNote="Vencimento IQ não lido";
         previewRequested=false;
         due=SystemClock.elapsedRealtime()+duration;
+        String trial=shadow.begin(features,forecast);
         pending=clock(now)+" → "+clock(now+duration)+" · "+(s.line?"linha":"velas")+
             " · v"+model.version+" "+Lab.direction(forecast)+" · "+model.stage()+
             " · alternativa "+Lab.direction(alt)+" · referência y="+s.trace[s.n-1]+" px"+
             String.format(java.util.Locale.ROOT," · tendência %.2f, deslocamento %.2f, impulso %.2f, posição %.2f",
                 features[0],features[1],features[2],features[3]);
+        pending+=" · "+trial;
         if(!save()){stop("Falha ao registrar. Leitura pausada.");return;}
         info.setTextColor(MINT);
         info.setText("VIRTUAL · 3/3 · hipótese de "+Lab.direction(forecast)+" · "+minutes+" min\nConferência "+clock(now+duration)+" · "+model.stage()+"\nSem clique · "+noClick);
@@ -983,7 +984,7 @@ public final class MainActivity extends Activity {
         super.onResume();foreground=true;
         power.addThermalStatusListener(getMainExecutor(),temperature);
         checkHeat(power.getCurrentThermalStatus());
-        web.setVisibility(View.VISIBLE);web.onResume();web.resumeTimers();schedule(1200);updates.check(false);
+        web.setVisibility(View.VISIBLE);web.onResume();web.resumeTimers();schedule(1200);
     }
     @Override protected void onPause(){
         foreground=false;power.removeThermalStatusListener(temperature);
@@ -1009,3 +1010,4 @@ public final class MainActivity extends Activity {
         }
     }
 }
+

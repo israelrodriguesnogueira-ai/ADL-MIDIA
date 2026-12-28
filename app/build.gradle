@@ -3,11 +3,11 @@ android {
     namespace 'br.app.aion'
     compileSdk 35
     defaultConfig {
-        applicationId 'br.app.aion.galaxy.stable'
+        applicationId 'br.app.aion.galaxy.labshadow'
         minSdk 29
         targetSdk 35
-        versionCode = (project.findProperty("releaseCode") ?: "108").toInteger()
-        versionName = (project.findProperty("releaseName") ?: "2.0.8")
+        versionCode = (project.findProperty("releaseCode") ?: "131").toInteger()
+        versionName = (project.findProperty("releaseName") ?: "2.3.1-lab")
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

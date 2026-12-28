@@ -88,7 +88,7 @@
      if(overlay||panels.length||Date.now()>deadline)return fail('Janela sobreposta ou solicitação vencida');
      const tab=unique(buttons.filter(b=>enabled(b)&&!b.form&&!b.closest('form,a')&&hist.test(name(b))&&hist.test(label(b))));
      if(!tab)return fail('Histórico não identificável. Abra na IQ.');
-     tab.click();return {ok:true};
+     return fail('Laboratório');return {ok:true};
    }
    const pos=side=>{
      const b=unique(buttons.filter(b=>dirOf(b)===side&&enabled(b)));
@@ -130,6 +130,7 @@
    const end=readField(/^(HORARIO|EXPIRACAO|VENCIMENTO|EXPIRATION|EXPIRY|EXPIRATION TIME|EXPIRACION|SCADENZA|ABLAUF|ЭКСПИРАЦИЯ)$/, /^(?:[01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/);
    const summary=[pair||'Ativo na IQ',stake||'Valor na IQ',end||'Prazo na IQ'].join(' · ');
    const local=reason=>({ok:false,reason,summary});
+   return local('Laboratório');
    // Fields are informational. Only a verified control that opens confirmation may be clicked.
    if(/(ONE CLICK|1 CLICK|UM CLIQUE|1 CLIQUE|UN CLIC|1 CLIC|UN CLICK|EIN KLICK|ОДИН КЛИК|TEK TIK|SATU KLIK|نقرة واحدة|一键交易|ワンクリック)/.test([norm(document.body.innerText),...buttons.map(b=>norm(b.getAttribute('aria-label')))].join(' ').replace(/[-‑–]/g,' ')))return local('Modo de envio ambíguo');
    const matches=buttons.filter(b=>{
@@ -231,7 +232,7 @@
    if(!b)return local('Par Acima/Abaixo ausente na página e na captura');
    if(Date.now()>deadline)return local('Prazo do primeiro toque encerrado');
    if(!document.hasFocus())return local('IQ perdeu o foco antes do primeiro toque');
-   b.click();
+   return fail('Laboratório');
    return {ok:true,summary};
  }
  const text=norm(document.body.innerText);
@@ -260,7 +261,7 @@
  if(command==='history'){
    const history=find(/^(HISTORICO DE TRADING|HISTORICO DE NEGOCIACOES|TRADING HISTORY)$/);
    if(!history)return practiceFailure('Abra Histórico de trading na IQ');
-   history.click();return {ok:true};
+   return fail('Laboratório');return {ok:true};
  }
  const up=unique(actions.filter(b=>dirOf(b)===1)),down=unique(actions.filter(b=>dirOf(b)===-1));
  if(!up||!down)return practiceFailure('Botões Acima e Abaixo ausentes ou ambíguos');
@@ -290,6 +291,6 @@
  const target=direction===1?up:down;
  if(!visible(target)||!enabled(target)||!visible(selector)||!document.hasFocus()||Date.now()>deadline)
     return practiceFailure('Controle indisponível ou sinal vencido');
- target.click();
+ return fail('Laboratório');
  return {ok:true,reason:'Clique solicitado. Aceite ainda não confirmado.'};
 })
