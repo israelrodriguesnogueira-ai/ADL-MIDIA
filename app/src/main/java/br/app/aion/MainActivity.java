@@ -259,6 +259,7 @@ public final class MainActivity extends Activity {
     }
     private android.content.SharedPreferences db;
     private Lab.Model model;
+    private Shadow shadow=new Shadow();
     private double[] features;
     private int forecast,alt,minutes;
     private long due;
@@ -304,13 +305,13 @@ public final class MainActivity extends Activity {
         catch(android.content.pm.PackageManager.NameNotFoundException e){return "Galaxy";}
     }
     private void display(){
-        journal.setText("AION "+getVersionLabel()+" · "+(pending.isEmpty()?"sem medição pendente":paused?"medição pausada":running?"acompanhando":"aguardando retorno")+"\n"+(lastHeat>=2?"Calor · intervalo de 8 s\n":"")+captureInfo+" · "+(web!=null&&web.hasFocus()?"IQ com foco":"IQ sem foco")+"\n"+scene+"\n"+visual+"\n"+(last.signal.isEmpty()?"":last.report()+"\n\n")+"Resultados visíveis em acompanhamento "+visibleResults+"\nPrazo local · "+minutes+" min · leituras incompletas "+incomplete+"\nVisual até o vencimento · original "+expiryHits+" · inverso "+(expirySamples-expiryHits)+" · total "+expirySamples+"\n"+model.summary()+
+        journal.setText("AION "+getVersionLabel()+" · "+(pending.isEmpty()?"sem medição pendente":paused?"medição pausada":running?"acompanhando":"aguardando retorno")+"\n"+(lastHeat>=2?"Calor · intervalo de 8 s\n":"")+captureInfo+" · "+(web!=null&&web.hasFocus()?"IQ com foco":"IQ sem foco")+"\n"+scene+"\n"+visual+"\n"+(last.signal.isEmpty()?"":last.report()+"\n\n")+"Resultados visíveis em acompanhamento "+visibleResults+"\nPrazo local · "+minutes+" min · leituras incompletas "+incomplete+"\nVisual até o vencimento · original "+expiryHits+" · inverso "+(expirySamples-expiryHits)+" · total "+expirySamples+"\n"+model.summary()+"\n"+shadow.report()+
             "\n"+(pending.isEmpty()?"":"Em curso · "+pending+"\n")+history);
 
     }
     private boolean save(){
         display();
-        boolean ok=db.edit().putInt("visibleResults",visibleResults).putInt("expirySamples",expirySamples).putInt("expiryHits",expiryHits).putString("state",model.save()).putString("pending",pending)
+        boolean ok=db.edit().putString("shadow1",shadow.save()).putInt("visibleResults",visibleResults).putInt("expirySamples",expirySamples).putInt("expiryHits",expiryHits).putString("state",model.save()).putString("pending",pending)
             .putString("signal",last.signal).putString("delivery",last.delivery).putString("review",last.review)
             .putInt("incomplete",incomplete).putBoolean("awaitingIQ",awaitingIQ)
             .putString("history",history).putInt("minutes",minutes).commit();
@@ -357,6 +358,7 @@ public final class MainActivity extends Activity {
     }
     private void openLab(){
         db=getSharedPreferences("lab-"+minutes,0);
+        shadow=Shadow.load(db.getString("shadow1",""));
         model=Lab.Model.load(db.getString("state",""));
         pending=db.getString("pending","");history=db.getString("history","");
         last=new Projection(db.getString("signal",""),db.getString("delivery",""),db.getString("review",""));
@@ -883,6 +885,7 @@ public final class MainActivity extends Activity {
             }else{
                 outcome="Prazo local · "+model.settle(features,forecast,alt,actual);
             }
+            outcome+=" · "+shadow.finish(actual,expiryDue>0,captured-due);
             String detail=captured-due>2000?"captura atrasada":match==null?"histórico incompatível ou repetido":
                 "Δ visual "+Math.round(match.delta)+" px"+(actual==0?" · abaixo da margem":"");
             String row=pending;pending="";last.review="Visual · "+outcome+" · "+detail;
@@ -961,11 +964,13 @@ public final class MainActivity extends Activity {
         expiryNote="Vencimento IQ não lido";
         previewRequested=false;
         due=SystemClock.elapsedRealtime()+duration;
+        String trial=shadow.begin(features,forecast);
         pending=clock(now)+" → "+clock(now+duration)+" · "+(s.line?"linha":"velas")+
             " · v"+model.version+" "+Lab.direction(forecast)+" · "+model.stage()+
             " · alternativa "+Lab.direction(alt)+" · referência y="+s.trace[s.n-1]+" px"+
             String.format(java.util.Locale.ROOT," · tendência %.2f, deslocamento %.2f, impulso %.2f, posição %.2f",
                 features[0],features[1],features[2],features[3]);
+        pending+=" · "+trial;
         if(!save()){stop("Falha ao registrar. Leitura pausada.");return;}
         info.setTextColor(MINT);
         info.setText("VIRTUAL · 3/3 · hipótese de "+Lab.direction(forecast)+" · "+minutes+" min\nConferência "+clock(now+duration)+" · "+model.stage()+"\nSem clique · "+noClick);
@@ -1009,3 +1014,4 @@ public final class MainActivity extends Activity {
         }
     }
 }
+
